@@ -53,6 +53,44 @@ const routeInput = {
 };
 
 describe('GoogleMapsProvider.computeRoute', () => {
+  it("E02: asks for alternatives only on direct trips and keeps Google's recommended route first", async () => {
+    const two = routeBody();
+    const alt = { ...two.routes[0]!, distanceMeters: 1500, polyline: { encodedPolyline: 'alt' } };
+    const body = {
+      routes: [
+        { ...alt, routeLabels: ['DEFAULT_ROUTE_ALTERNATE'] },
+        { ...two.routes[0]!, routeLabels: ['DEFAULT_ROUTE'] },
+      ],
+    };
+    const { provider, fetchMock } = setup([json(200, body), json(200, routeBody(2))]);
+    const direct = { ...routeInput, intermediates: [], alternatives: true };
+    const route = await provider.computeRoute(direct);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).computeAlternativeRoutes).toBe(true);
+    expect((init.headers as Record<string, string>)['X-Goog-FieldMask']).toContain(
+      'routes.routeLabels',
+    );
+    expect(route.encodedPolyline).toBe('abc');
+    expect(route.alternatives?.map((a) => a.encodedPolyline)).toEqual(['alt']);
+
+    // With stops, alternatives are not requested (Google returns none for them).
+    await provider.computeRoute({ ...routeInput, alternatives: true });
+    const [, init2] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(init2.body as string).computeAlternativeRoutes).toBeUndefined();
+  });
+
+  it('E02: a via waypoint is sent as a pass-through point', async () => {
+    const { provider, fetchMock } = setup([json(200, routeBody())]);
+    await provider.computeRoute({
+      ...routeInput,
+      intermediates: [{ location: { lat: 47.58, lng: -52.68 }, via: true }],
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).intermediates).toEqual([
+      { location: { latLng: { latitude: 47.58, longitude: -52.68 } }, via: true },
+    ]);
+  });
+
   it('asks for a traffic-aware driving route with a field mask and the key in a header', async () => {
     const { provider, fetchMock } = setup([json(200, routeBody(2))]);
     const route = await provider.computeRoute(routeInput);

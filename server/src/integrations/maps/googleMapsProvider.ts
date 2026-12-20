@@ -84,6 +84,7 @@ const RoutesResponse = z.object({
         distanceMeters: z.number().optional(),
         duration: Duration,
         polyline: z.object({ encodedPolyline: z.string() }),
+        routeLabels: z.array(z.string()).optional(),
         legs: z.array(
           z.object({
             distanceMeters: z.number().optional(),
@@ -114,7 +115,10 @@ const circle = (p: LatLng) => ({
 const waypoint = (w: Waypoint) =>
   'placeId' in w
     ? { placeId: w.placeId }
-    : { location: { latLng: { latitude: w.location.lat, longitude: w.location.lng } } };
+    : {
+        location: { latLng: { latitude: w.location.lat, longitude: w.location.lng } },
+        ...(w.via ? { via: true } : {}),
+      };
 
 type FetchFn = typeof fetch;
 
@@ -211,9 +215,14 @@ export class GoogleMapsProvider implements MapsProvider {
       destination: Waypoint;
       avoidTolls?: boolean;
       avoidHighways?: boolean;
+      alternatives?: boolean;
     },
     opts?: CallOptions,
   ): Promise<RouteResult> {
+    // Google returns no alternatives for requests with stops, so they are asked for only
+    // on direct trips (same request, same billing category).
+    const withAlternatives = !!input.alternatives && input.intermediates.length === 0;
+    const mask = withAlternatives ? `${ROUTE_MASK},routes.routeLabels` : ROUTE_MASK;
     const deadline = Date.now() + (opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const body = (trafficAware: boolean) => ({
       origin: waypoint(input.origin),
@@ -226,37 +235,46 @@ export class GoogleMapsProvider implements MapsProvider {
         avoidTolls: input.avoidTolls ?? false,
         avoidHighways: input.avoidHighways ?? false,
       },
+      ...(withAlternatives ? { computeAlternativeRoutes: true } : {}),
     });
 
     let json: unknown;
     let trafficAware = true;
     try {
-      json = await this.request('routes_compute', ROUTES_URL, ROUTE_MASK, body(true), {
+      json = await this.request('routes_compute', ROUTES_URL, mask, body(true), {
         deadline,
         retry: false,
       });
     } catch (err) {
       if (!(err instanceof ProviderError) || !err.retryable) throw err;
       trafficAware = false;
-      json = await this.request('routes_compute', ROUTES_URL, ROUTE_MASK, body(false), {
+      json = await this.request('routes_compute', ROUTES_URL, mask, body(false), {
         deadline,
         retry: false,
       });
     }
 
-    const route = this.parse(RoutesResponse, json).routes?.[0];
-    if (!route) throw new ProviderError('google_maps', 'invalid_request', 'NO_ROUTE');
-    return {
+    const routes = this.parse(RoutesResponse, json).routes ?? [];
+    // Google's recommended route first (routeLabels DEFAULT_ROUTE), then the alternatives.
+    const main =
+      routes.find((r) => !r.routeLabels?.includes('DEFAULT_ROUTE_ALTERNATE')) ?? routes[0];
+    if (!main) throw new ProviderError('google_maps', 'invalid_request', 'NO_ROUTE');
+    const shape = (route: (typeof routes)[number]) => ({
       distanceMeters: route.distanceMeters ?? 0,
       durationSeconds: seconds(route.duration),
       encodedPolyline: route.polyline.encodedPolyline,
-      trafficAware,
       legs: route.legs.map((l) => ({
         distanceMeters: l.distanceMeters ?? 0,
         durationSeconds: seconds(l.duration),
         startLocation: toLatLng(l.startLocation.latLng),
         endLocation: toLatLng(l.endLocation.latLng),
       })),
+    });
+    const others = withAlternatives ? routes.filter((r) => r !== main).map(shape) : [];
+    return {
+      ...shape(main),
+      trafficAware,
+      ...(others.length ? { alternatives: others } : {}),
     };
   }
 

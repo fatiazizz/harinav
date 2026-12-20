@@ -5,6 +5,8 @@ import { ProviderError, toAppError } from '../../integrations/maps/providerError
 import { ensureSession } from '../../middleware/session.js';
 import type { RateLimiters } from '../../middleware/rateLimits.js';
 import { saveManualPlanWorkflow } from '../workflows/workflowRepository.js';
+import { AppError } from '../../lib/errors.js';
+import { selectRoute } from './routeChoice.js';
 import {
   buildManualPlan,
   LatSchema,
@@ -76,5 +78,24 @@ export function planningRouter(limits: RateLimiters): Router {
     res.status(201).json({ workflowId, status: 'awaiting_confirmation', plan });
   });
 
+  // Choose one of the routes Google returned for a direct trip (E02). No Google call.
+  router.post('/workflows/:id/route', ensureSession, async (req, res) => {
+    const id = z.uuid().safeParse(req.params.id);
+    if (!id.success) throw new AppError(404, 'not_found', 'Plan not found.');
+    const { index, timeZone } = z
+      .strictObject({ index: z.number().int().min(0).max(3), timeZone: z.string().max(64) })
+      .parse(req.body);
+    res.json({ plan: await selectRoute(req.currentSession!, id.data, index, safeZone(timeZone)) });
+  });
+
   return router;
+}
+
+function safeZone(tz: string): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return 'UTC';
+  }
 }

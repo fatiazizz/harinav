@@ -156,6 +156,8 @@ async function routeFrom(
   plan: RouteData,
   stops: StopRow[],
   nav: NavStop[],
+  /** At departure only: a point of the route the user chose (E02), passed as `via`. */
+  keepTo: Point | null = null,
 ): Promise<StoredRoute> {
   const ahead = nav.filter((s) => s.status === 'pending' && s.kind === 'stop');
   const placeOf = (seq: number) => stops.find((s) => s.sequence_order === seq)!.place_id!;
@@ -163,7 +165,10 @@ async function routeFrom(
   const r = await getMapsProvider().computeRoute(
     {
       origin: { location: from },
-      intermediates: ahead.map((s) => ({ placeId: placeOf(s.seq) })),
+      intermediates: [
+        ...(keepTo && ahead.length === 0 ? [{ location: keepTo, via: true }] : []),
+        ...ahead.map((s) => ({ placeId: placeOf(s.seq) })),
+      ],
       destination: { placeId: placeOf(destination.seq) },
       avoidTolls: plan.options.avoidTolls,
       avoidHighways: plan.options.avoidHighways,
@@ -399,7 +404,15 @@ export async function startNavigation(
   let freshPlan: RouteData | null = null;
   try {
     if (plan) {
-      route = await routeFrom(from, plan, loaded.stops, navStops(plan, loaded.stops));
+      // The route the user picked (E02) is kept at departure through its via point.
+      const chosen = plan.routeOptions?.[plan.selectedRoute ?? 0];
+      route = await routeFrom(
+        from,
+        plan,
+        loaded.stops,
+        navStops(plan, loaded.stops),
+        chosen && !chosen.isDefault ? chosen.via : null,
+      );
     } else {
       // No stored route (a saved plan's copy): plan it now from where the user is.
       ({ plan: freshPlan, route } = await planFrom(from, loaded, now()));

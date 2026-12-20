@@ -10,7 +10,7 @@ export interface LatLng {
 }
 
 /** A waypoint: either a verified Google place ID or the user's own GPS position. */
-export type Waypoint = { placeId: string } | { location: LatLng };
+export type Waypoint = { placeId: string } | { location: LatLng; via?: boolean };
 
 export interface AutocompleteSuggestion {
   placeId: string;
@@ -43,6 +43,8 @@ export interface RouteResult {
   legs: RouteLeg[];
   /** False when the traffic-aware request failed and a plain route was used (DEC-27). */
   trafficAware: boolean;
+  /** Other genuine routes Google returned (E02; direct trips only, when asked for). */
+  alternatives?: Omit<RouteResult, 'alternatives' | 'trafficAware'>[];
 }
 
 export interface CallOptions {
@@ -78,6 +80,8 @@ export interface MapsProvider {
       destination: Waypoint;
       avoidTolls?: boolean;
       avoidHighways?: boolean;
+      /** Ask for alternative routes (E02). Google returns none when there are stops. */
+      alternatives?: boolean;
     },
     opts?: CallOptions,
   ): Promise<RouteResult>;

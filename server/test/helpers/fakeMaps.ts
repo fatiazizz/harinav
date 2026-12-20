@@ -31,10 +31,19 @@ export class FakeMaps implements MapsProvider {
     return { lat: 47.567891, lng: -52.712345 };
   }
 
+  polyline = 'fake_polyline';
+  /** E02: when set, a direct trip asked with `alternatives` also gets these routes. */
+  alternativeRoutes: {
+    encodedPolyline: string;
+    distanceMeters: number;
+    durationSeconds: number;
+  }[] = [];
+
   async computeRoute(input: {
     origin: Waypoint;
     intermediates: Waypoint[];
     destination: Waypoint;
+    alternatives?: boolean;
   }): Promise<RouteResult> {
     this.calls.push({ method: 'computeRoute', input });
     if (this.routeError) {
@@ -52,9 +61,23 @@ export class FakeMaps implements MapsProvider {
     return {
       distanceMeters: 2000 * legCount,
       durationSeconds: 240 * legCount,
-      encodedPolyline: 'fake_polyline',
+      encodedPolyline: this.polyline,
       legs,
       trafficAware: this.trafficAware,
+      ...(input.alternatives && input.intermediates.length === 0 && this.alternativeRoutes.length
+        ? {
+            alternatives: this.alternativeRoutes.map((r) => ({
+              ...r,
+              legs: [
+                {
+                  ...legs[0]!,
+                  distanceMeters: r.distanceMeters,
+                  durationSeconds: r.durationSeconds,
+                },
+              ],
+            })),
+          }
+        : {}),
     };
   }
 }

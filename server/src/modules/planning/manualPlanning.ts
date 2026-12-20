@@ -4,6 +4,8 @@ import { computeTotals } from '../../domain/tripTotals.js';
 import { resolveTime } from '../../domain/deadline.js';
 import { checkFeasibility, type Feasibility } from '../../domain/feasibility.js';
 import { AppError } from '../../lib/errors.js';
+import { routeOptions } from '../../domain/routeOptions.js';
+import type { RouteResult } from '../../integrations/maps/types.js';
 import { ProviderError, toAppError } from '../../integrations/maps/providerErrors.js';
 import type { MapsProvider, Waypoint } from '../../integrations/maps/types.js';
 import type { PlanPoint, TripPlan } from './planTypes.js';
@@ -105,6 +107,7 @@ export async function buildManualPlan(
         destination: { placeId: req.destination.placeId },
         avoidTolls: req.avoidTolls,
         avoidHighways: req.avoidHighways,
+        alternatives: req.stops.length === 0,
       },
       { timeoutMs: ROUTE_TIMEOUT_MS },
     );
@@ -206,5 +209,12 @@ export async function buildManualPlan(
     computedAt: now.toISOString(),
     deadline: req.deadline,
     feasibility,
+    ...withRouteOptions(route),
   };
+}
+
+/** Alternative routes for a direct trip (E02), when Google returned any. */
+export function withRouteOptions(route: RouteResult) {
+  const options = routeOptions(route);
+  return options ? { routeOptions: options, selectedRoute: 0 } : {};
 }

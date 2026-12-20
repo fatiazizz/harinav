@@ -7,6 +7,7 @@ import type { PlanPoint, TripPlan } from '../modules/planning/planTypes.js';
 import type { SaveTripArgs } from './schemas.js';
 import { resolvePreferences, type UnusedPreference } from './preferenceResolver.js';
 import { repairStopOrder } from './stopOrder.js';
+import { withRouteOptions } from '../modules/planning/manualPlanning.js';
 import { findPlace, ToolUsageError, type AgentState } from './tools.js';
 
 export const CATEGORY_NAMES: Record<StopCategory, string> = {
@@ -156,6 +157,7 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
       destination: { placeId: destination.placeId },
       avoidTolls: prefs.avoidTolls,
       avoidHighways: prefs.avoidHighways,
+      alternatives: stops.length === 0,
     },
     { timeoutMs: input.routeTimeoutMs },
   );
@@ -233,6 +235,7 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
       options: { avoidTolls: prefs.avoidTolls, avoidHighways: prefs.avoidHighways },
       totals,
       computedAt: input.now.toISOString(),
+      ...withRouteOptions(route),
       agent: {
         assumptions: proposal.assumptions,
         feasibility,
