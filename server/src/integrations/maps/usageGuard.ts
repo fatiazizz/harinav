@@ -6,9 +6,14 @@ import { ProviderError } from './providerErrors.js';
  * so the app enforces its own ceiling. Retries count as calls. Days are UTC.
  */
 export type UsageSku =
-  'places_autocomplete' | 'places_details' | 'places_text_search' | 'routes_compute';
+  | 'places_autocomplete'
+  | 'places_details'
+  | 'places_text_search'
+  | 'routes_compute'
+  | 'openai_requests';
 
-export type UsageLimits = Record<UsageSku, number>;
+/** A category without a limit is disabled (cap 0). */
+export type UsageLimits = Partial<Record<UsageSku, number>>;
 
 export interface UsageGuard {
   /** Records one call, or throws ProviderError('quota') if today's cap is reached. */
@@ -32,7 +37,7 @@ export class DbUsageGuard implements UsageGuard {
   ) {}
 
   async consume(sku: UsageSku): Promise<void> {
-    const limit = this.limits[sku];
+    const limit = this.limits[sku] ?? 0;
     if (limit <= 0) throw new ProviderError(this.provider, 'quota', `DAILY_CAP_${sku}`);
     let rows: { call_count: number }[];
     try {
@@ -71,7 +76,7 @@ export class MemoryUsageGuard implements UsageGuard {
       this.counts.clear();
     }
     const used = this.counts.get(sku) ?? 0;
-    if (used >= this.limits[sku])
+    if (used >= (this.limits[sku] ?? 0))
       throw new ProviderError(this.provider, 'quota', `DAILY_CAP_${sku}`);
     this.counts.set(sku, used + 1);
   }

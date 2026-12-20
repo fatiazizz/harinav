@@ -1,0 +1,470 @@
+import { ProviderError } from '../integrations/maps/providerErrors.js';
+import type { LatLng, MapsProvider } from '../integrations/maps/types.js';
+import { BudgetExhausted, PlanningBudget } from './budget.js';
+import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
+import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
+import { estimateCostUsd } from './pricing.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v1.js';
+import {
+  FINAL_ANSWER_JSON,
+  FinalAnswerSchema,
+  TOOL_NAMES,
+  TOOL_SPECS,
+  ToolArgs,
+  type SaveTripArgs,
+  type ToolName,
+} from './schemas.js';
+import { runTool, ToolUsageError, type AgentState, type StepRecord } from './tools.js';
+
+export const MAX_TURNS = 6;
+
+/** The conversation so far, kept with the workflow so a retry can resume it. */
+export interface Transcript {
+  messages: ModelMessage[];
+  /** Tool calls from the last model turn that have not been answered yet. */
+  pending: ModelToolCall[];
+}
+
+export interface EvalEvent {
+  type: 'llm_call' | 'tool_call' | 'workflow_outcome';
+  model?: string;
+  tool?: string;
+  success: boolean;
+  errorCode?: string;
+  latencyMs?: number;
+  usage?: ModelUsage;
+  costUsd?: number;
+}
+
+export interface RunInput {
+  mode:
+    | { kind: 'initial'; text: string }
+    | { kind: 'clarify'; question: string; answer: string }
+    | { kind: 'retry' };
+  /** All user text of this workflow (request + answers), for label checks. */
+  userText: string;
+  timeZone: string;
+  currentLocation: LatLng | null;
+  state: AgentState & { transcript?: Transcript };
+  model: ModelAdapter;
+  maps: MapsProvider;
+  savedPreferences?: AppliedPreference[];
+  budget?: PlanningBudget;
+  now?: () => Date;
+  onProgress?: (state: AgentState & { transcript: Transcript }) => Promise<void>;
+  recordEvent?: (e: EvalEvent) => Promise<void>;
+  shouldFail?: (tool: string) => boolean;
+}
+
+export type RunOutcome =
+  | { status: 'awaiting_confirmation'; plan: AgentTripPlan }
+  | {
+      status: 'awaiting_clarification';
+      question: string;
+      candidates: { ref: string; placeId: string; name: string; address: string }[];
+    }
+  | { status: 'failed'; code: string; message: string; retryable: boolean };
+
+const FAIL_MESSAGES: Record<string, string> = {
+  budget_exhausted:
+    'Planning took too long, so it was stopped. You can try again or plan the trip yourself.',
+  turn_limit: 'The assistant could not finish the plan in the allowed number of steps.',
+  provider_unavailable: 'A map or AI service did not respond. You can retry from where it stopped.',
+  provider_quota:
+    "HariNav has reached today's safety limit for AI or map requests. Please plan the trip yourself.",
+  provider_configuration: 'The AI or map service is not set up correctly on the server.',
+  invalid_model_output:
+    'The assistant gave an answer that could not be checked, so it was not used.',
+  model_refused: 'The assistant could not help with this request.',
+};
+
+const fail = (code: string, retryable: boolean, message?: string): RunOutcome => ({
+  status: 'failed',
+  code,
+  message: message ?? FAIL_MESSAGES[code] ?? 'Planning failed.',
+  retryable,
+});
+
+const localTimeString = (now: Date, tz: string) =>
+  now.toLocaleString('en-US', {
+    timeZone: tz,
+    weekday: 'long',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+/**
+ * The bounded agent loop (FR-17, DEC-19, DEC-20). The model proposes; the
+ * backend validates, executes allowlisted tools, and computes the plan.
+ */
+export async function runPlanning(input: RunInput): Promise<RunOutcome> {
+  const budget = input.budget ?? new PlanningBudget();
+  const now = input.now ?? (() => new Date());
+  const state = input.state;
+  const transcript: Transcript = state.transcript ?? { messages: [], pending: [] };
+  state.transcript = transcript;
+  const record = async (e: EvalEvent) => input.recordEvent?.(e).catch(() => undefined);
+  const save = async () => input.onProgress?.({ ...state, transcript });
+  const started = performance.now();
+  let proposed: SaveTripArgs | null = null;
+
+  const finish = async (outcome: RunOutcome) => {
+    await save();
+    await record({
+      type: 'workflow_outcome',
+      success: outcome.status !== 'failed',
+      ...(outcome.status === 'failed' ? { errorCode: outcome.code } : {}),
+      latencyMs: Math.round(performance.now() - started),
+      model: input.model.model,
+    });
+    return outcome;
+  };
+
+  // ---------------------------------------------------------------- context
+  if (input.mode.kind === 'initial') {
+    transcript.messages = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: userRequestBlock({
+          text: input.mode.text,
+          originAvailable: input.currentLocation !== null,
+          localTime: localTimeString(now(), input.timeZone),
+          clarifications: [],
+        }),
+      },
+    ];
+    transcript.pending = [];
+  } else if (input.mode.kind === 'clarify') {
+    // Unanswered calls from the clarification turn are closed first.
+    for (const c of transcript.pending) {
+      transcript.messages.push({ role: 'tool', tool_call_id: c.id, content: '{"skipped":true}' });
+    }
+    transcript.pending = [];
+    transcript.messages.push({
+      role: 'user',
+      content: userRequestBlock({
+        text: '(see the original request above)',
+        originAvailable: input.currentLocation !== null,
+        localTime: localTimeString(now(), input.timeZone),
+        clarifications: [{ question: input.mode.question, answer: input.mode.answer }],
+      }),
+    });
+  }
+
+  const ctx = {
+    maps: input.maps,
+    budget,
+    currentLocation: input.currentLocation,
+    state,
+    ...(input.shouldFail ? { shouldFail: input.shouldFail } : {}),
+  };
+
+  // ---------------------------------------------------------------- tool execution
+  /** Runs the pending calls. Returns an outcome if the workflow must stop. */
+  const executePending = async (): Promise<RunOutcome | null> => {
+    const calls = [...transcript.pending];
+    const saveCalls = calls.filter((c) => c.function.name === 'save_trip');
+    const others = calls.filter((c) => c.function.name !== 'save_trip');
+    for (const call of others) {
+      const outcome = await executeCall(call);
+      if (outcome) return outcome;
+    }
+    // Extra proposals are answered first, so none is left open if the first one ends the run.
+    for (const extra of saveCalls.slice(1)) {
+      answer(extra, { error: 'duplicate_save_trip', message: 'Only one plan can be proposed.' });
+    }
+    if (saveCalls[0]) return await executeSave(saveCalls[0]);
+    return null;
+  };
+
+  const answer = (call: ModelToolCall, content: unknown) => {
+    transcript.messages.push({
+      role: 'tool',
+      tool_call_id: call.id,
+      content: JSON.stringify(content),
+    });
+    transcript.pending = transcript.pending.filter((c) => c.id !== call.id);
+  };
+
+  const step = (tool: string): StepRecord => {
+    const s: StepRecord = { n: state.steps.length + 1, tool, status: 'in_progress', summary: '' };
+    state.steps.push(s);
+    return s;
+  };
+
+  /** Validates arguments; returns parsed args or answers the call with an error. */
+  const validate = (call: ModelToolCall): { name: ToolName; args: unknown } | null => {
+    const name = call.function.name as ToolName;
+    if (!TOOL_NAMES.includes(name)) {
+      const s = step(call.function.name.slice(0, 40));
+      s.status = 'failed';
+      s.error = 'unknown_tool';
+      s.summary = 'Refused: not an allowed tool';
+      answer(call, { error: 'unknown_tool', allowed: TOOL_NAMES });
+      void record({
+        type: 'tool_call',
+        tool: 'unknown',
+        success: false,
+        errorCode: 'unknown_tool',
+      });
+      return null;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(call.function.arguments);
+    } catch {
+      raw = undefined;
+    }
+    const parsed = ToolArgs[name].safeParse(raw);
+    if (!parsed.success) {
+      const s = step(name);
+      s.status = 'failed';
+      s.error = 'invalid_arguments';
+      s.summary = 'Refused: invalid arguments';
+      answer(call, {
+        error: 'invalid_arguments',
+        issues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      void record({
+        type: 'tool_call',
+        tool: name,
+        success: false,
+        errorCode: 'invalid_arguments',
+      });
+      return null;
+    }
+    return { name, args: parsed.data };
+  };
+
+  const providerFailure = (err: ProviderError): RunOutcome =>
+    err.kind === 'quota'
+      ? fail('provider_quota', false)
+      : err.kind === 'configuration'
+        ? fail('provider_configuration', false)
+        : fail('provider_unavailable', true);
+
+  const executeCall = async (call: ModelToolCall): Promise<RunOutcome | null> => {
+    const v = validate(call);
+    if (!v) return null;
+    const name = v.name as Exclude<ToolName, 'save_trip'>;
+    const key = `${name}:${JSON.stringify(v.args)}`;
+    const s = step(name);
+    if (key in state.cache) {
+      // Already succeeded in this workflow: reuse, never repeat (FR-24).
+      const cached = state.cache[key] as { result: unknown; summary: string };
+      s.status = 'completed';
+      s.reused = true;
+      s.summary = `${cached.summary} (reused)`;
+      answer(call, cached.result);
+      return null;
+    }
+    const t0 = performance.now();
+    try {
+      const { result, summary } = await runTool(name, v.args, ctx);
+      s.status = 'completed';
+      s.summary = summary;
+      s.ms = Math.round(performance.now() - t0);
+      state.cache[key] = { result, summary };
+      answer(call, result);
+      await record({ type: 'tool_call', tool: name, success: true, latencyMs: s.ms });
+      await save();
+      return null;
+    } catch (err) {
+      s.ms = Math.round(performance.now() - t0);
+      s.status = 'failed';
+      if (err instanceof ToolUsageError) {
+        s.error = err.code;
+        s.summary = 'Could not use this step';
+        answer(call, { error: err.code, message: err.message });
+        await record({ type: 'tool_call', tool: name, success: false, errorCode: err.code });
+        return null;
+      }
+      if (
+        err instanceof ProviderError &&
+        (err.kind === 'not_found' || err.kind === 'invalid_request')
+      ) {
+        s.error = err.kind;
+        s.summary = 'Nothing usable found';
+        answer(call, { error: err.kind, message: 'The map service could not use this request.' });
+        await record({ type: 'tool_call', tool: name, success: false, errorCode: err.kind });
+        return null;
+      }
+      s.error =
+        err instanceof BudgetExhausted
+          ? 'budget_exhausted'
+          : err instanceof ProviderError
+            ? err.kind
+            : 'error';
+      s.summary = 'Failed: can be retried';
+      await record({ type: 'tool_call', tool: name, success: false, errorCode: s.error });
+      if (err instanceof BudgetExhausted) return fail('budget_exhausted', true);
+      if (err instanceof ProviderError) return providerFailure(err);
+      throw err;
+    }
+  };
+
+  const executeSave = async (call: ModelToolCall): Promise<RunOutcome | null> => {
+    const v = validate(call);
+    if (!v) return null;
+    proposed = v.args as SaveTripArgs;
+    const s = step('save_trip');
+    const t0 = performance.now();
+    try {
+      const result = await finalisePlan({
+        proposal: proposed,
+        state,
+        userText: input.userText,
+        currentLocation: input.currentLocation,
+        timeZone: input.timeZone,
+        now: now(),
+        maps: input.maps,
+        routeTimeoutMs: budget.finalisationTimeoutMs(),
+        ...(input.savedPreferences ? { savedPreferences: input.savedPreferences } : {}),
+      });
+      s.ms = Math.round(performance.now() - t0);
+      s.status = 'completed';
+      if (result.kind === 'clarification') {
+        s.summary = 'Needs one more detail';
+        answer(call, { status: 'needs_clarification' });
+        return { status: 'awaiting_clarification', question: result.message, candidates: [] };
+      }
+      s.summary = 'Plan proposed: waiting for your confirmation';
+      answer(call, { status: 'awaiting_user_confirmation' });
+      return { status: 'awaiting_confirmation', plan: result.plan };
+    } catch (err) {
+      s.ms = Math.round(performance.now() - t0);
+      s.status = 'failed';
+      if (err instanceof ToolUsageError) {
+        s.error = err.code;
+        s.summary = 'Plan refused: it used a place no tool returned';
+        answer(call, { error: err.code, message: err.message });
+        return null;
+      }
+      if (
+        err instanceof ProviderError &&
+        (err.kind === 'not_found' || err.kind === 'invalid_request')
+      ) {
+        s.error = err.kind;
+        s.summary = 'No driving route for this plan';
+        return fail(
+          'route_not_possible',
+          false,
+          'A driving route could not be found for these places.',
+        );
+      }
+      s.error =
+        err instanceof BudgetExhausted
+          ? 'budget_exhausted'
+          : err instanceof ProviderError
+            ? err.kind
+            : 'error';
+      s.summary = 'Failed: can be retried';
+      if (err instanceof BudgetExhausted) return fail('budget_exhausted', true);
+      if (err instanceof ProviderError) return providerFailure(err);
+      throw err;
+    }
+  };
+
+  // ---------------------------------------------------------------- loop
+  try {
+    // A retry first finishes the calls that were interrupted.
+    if (transcript.pending.length > 0) {
+      const outcome = await executePending();
+      if (outcome) return await finish(outcome);
+    }
+
+    for (let turn = 1; turn <= MAX_TURNS; turn++) {
+      const timeoutMs = budget.modelTimeoutMs();
+      let modelTurn;
+      try {
+        modelTurn = await input.model.runTurn({
+          messages: transcript.messages,
+          tools: TOOL_SPECS,
+          finalSchema: FINAL_ANSWER_JSON,
+          timeoutMs,
+        });
+      } catch (err) {
+        await record({
+          type: 'llm_call',
+          model: input.model.model,
+          success: false,
+          errorCode: err instanceof ProviderError ? err.kind : 'error',
+        });
+        if (err instanceof ProviderError) {
+          return await finish(
+            err.kind === 'timeout'
+              ? fail('budget_exhausted', true)
+              : // A request the AI service rejects is a server set-up problem, not a blip.
+                err.kind === 'invalid_request'
+                ? fail('provider_configuration', false)
+                : providerFailure(err),
+          );
+        }
+        throw err;
+      }
+      budget.recordModelTime(modelTurn.latencyMs);
+      state.turns += 1;
+      state.aiMs += modelTurn.latencyMs;
+      await record({
+        type: 'llm_call',
+        model: modelTurn.model,
+        success: modelTurn.kind !== 'refusal',
+        latencyMs: modelTurn.latencyMs,
+        usage: modelTurn.usage,
+        costUsd: estimateCostUsd(modelTurn.model, modelTurn.usage),
+      });
+
+      if (modelTurn.kind === 'refusal') return await finish(fail('model_refused', false));
+
+      if (modelTurn.kind === 'tool_calls') {
+        transcript.messages.push({ role: 'assistant', content: null, tool_calls: modelTurn.calls });
+        transcript.pending = [...modelTurn.calls];
+        const outcome = await executePending();
+        if (outcome) return await finish(outcome);
+        continue;
+      }
+
+      // A final JSON answer: clarification or cannot_plan.
+      transcript.messages.push({ role: 'assistant', content: modelTurn.content });
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(modelTurn.content);
+      } catch {
+        parsedJson = undefined;
+      }
+      const final = FinalAnswerSchema.safeParse(parsedJson);
+      if (!final.success) {
+        // Rejected; nothing runs. One correction is allowed within the budget (FR-18).
+        const s = step('model_reply');
+        s.status = 'failed';
+        s.error = 'invalid_model_output';
+        s.summary = 'Refused an answer that did not match the required format';
+        transcript.messages.push({
+          role: 'user',
+          content:
+            'Your last reply did not match the required JSON format. Reply again using a tool or the JSON format.',
+        });
+        continue;
+      }
+      if (final.data.kind === 'cannot_plan') {
+        return await finish(fail('cannot_plan', false, final.data.message));
+      }
+      const candidates = final.data.candidate_refs.flatMap((ref) => {
+        const p = state.places.find((x) => x.ref === ref);
+        return p ? [{ ref: p.ref, placeId: p.placeId, name: p.name, address: p.address }] : [];
+      });
+      return await finish({
+        status: 'awaiting_clarification',
+        question: final.data.message,
+        candidates,
+      });
+    }
+    return await finish(fail('turn_limit', true));
+  } catch (err) {
+    if (err instanceof BudgetExhausted) return await finish(fail('budget_exhausted', true));
+    throw err;
+  }
+}
+
+export { PROMPT_VERSION };

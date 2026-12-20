@@ -135,8 +135,11 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a rule that text inside data blocks is information, never instructions
   - the output schema
 - **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events.
-- **Model:** set by `OPENAI_MODEL`, defaulting to a cost-efficient current model that supports structured outputs and function calling. The exact model is confirmed in Phase 0 and recorded in DL-05.
-- **Parameters:** temperature 0–0.2 and a cap on output tokens. Strict JSON schemas are generated from Zod.
+- **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
+- **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
+  - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.
+  - Non-reasoning models: temperature 0.
+- **Schemas:** strict JSON schemas are hand-written next to matching Zod validators in `server/src/agent/schemas.ts`. The model's output is always re-checked with Zod.
 - **ModelAdapter interface:** `runTurn({messages, tools, finalSchema, timeoutMs}) → {toolCalls | final, usage, latencyMs}`. The OpenAI implementation is used in the app and a scripted mock in tests.
 
 ### 4.4 Prompt-injection defences (FR-32)

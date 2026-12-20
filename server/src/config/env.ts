@@ -31,7 +31,9 @@ const EnvSchema = z.object({
   // "not configured" instead of crashing.
   GOOGLE_MAPS_SERVER_KEY: optionalSecret,
   OPENAI_API_KEY: optionalSecret,
-  OPENAI_MODEL: z.string().default('gpt-4.1-mini'),
+  OPENAI_MODEL: z.string().default('gpt-5.4-mini'),
+  // Cost control: the most OpenAI requests (agent turns) per UTC day.
+  OPENAI_DAILY_CAP_REQUESTS: z.coerce.number().int().min(0).default(300),
 
   // Cost control: the most paid Google Maps calls the server makes per UTC day,
   // per billing category (docs/API.md "Cost controls"). 0 disables that category.

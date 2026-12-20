@@ -24,7 +24,7 @@ coverage/
 *.tsbuildinfo
 playwright-report/
 test-results/
-eval/results/*.local.*
+**/eval/results/*.local.*
 
 # --- Logs and OS / editor files ---
 *.log

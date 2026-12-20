@@ -73,7 +73,8 @@ Location, and pick or type a position.
 |---|---|---|
 | `server/.env` | `DB_*` | Local PostgreSQL connection; app role and migrator role |
 | `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key (Places API (New), Geocoding, Routes only) |
-| `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name |
+| `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name (default `gpt-5.4-mini`, see docs/MODEL_SELECTION.md) |
+| `server/.env` | `OPENAI_DAILY_CAP_REQUESTS` | Daily cap on OpenAI requests (agent turns), default 300 |
 | `server/.env` | `MAPS_DAILY_CAP_*` | Daily caps on paid Google calls per category (docs/API.md) |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_MAP_ID` | Optional map ID; defaults to Google's demo ID |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
@@ -86,9 +87,11 @@ Full list with comments: [server/.env.example](server/.env.example),
 ```bash
 npm test                     # unit + integration tests (harinav_test database; fake providers, no paid calls)
 npm run typecheck            # TypeScript checks for server and client
-npm run test:live -w server  # LIVE Google tests with your real key (about 6 paid calls)
+npm run test:live -w server  # LIVE Google + OpenAI tests with your real keys (about 6 Google calls, 4 OpenAI requests)
 npm run e2e                  # browser journeys with Playwright against the running app (live Google)
 ```
+
+Model comparison (live OpenAI, fixture maps, about USD 0.03 a run): `cd server && npx tsx eval/compareModels.ts`.
 
 The first `npm run e2e` needs a browser: `npx playwright install chromium`.
 Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).

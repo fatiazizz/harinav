@@ -60,7 +60,14 @@ overshoot** (one atomic increment-if-below-cap statement). Retries count. Days a
 | Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 | AI agent place search (Phase 3) | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
 | Routes (`MAPS_DAILY_CAP_ROUTES`) | 150 | every route (traffic-aware) | Compute Routes Pro (traffic-aware) | 5,000 | $10.00 |
 
-- Worst case if every cap were hit on one day, ignoring free usage: about USD 5.50. In practice
+**OpenAI** (`OPENAI_DAILY_CAP_REQUESTS`, default 300 requests per UTC day, counted in the same
+table under `openai_requests`):
+- One request is one agent turn; a full plan usually takes 2–4 turns.
+- At about USD 0.001 per turn with gpt-5.4-mini, the cap limits AI spend to about USD 0.30–1.50 a
+  day. See [MODEL_SELECTION.md](MODEL_SELECTION.md).
+- When the cap is reached, AI planning stops with `provider_quota`, and the manual planner still works.
+
+- Worst case if every Google cap were hit on one day, ignoring free usage: about USD 5.50. In practice
   this project's usage stays inside the monthly free amounts.
 - A cap of `0` disables that category. When a cap is reached, the API answers
   `503 maps_quota`: "HariNav has reached today's safety limit for this kind of map request…".

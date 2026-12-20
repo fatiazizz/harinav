@@ -143,6 +143,21 @@ the place-area endpoint and the persistent usage caps (20 concurrent calls again
 
 **Owner re-test:** pending (repeat the UAT-001 steps in your browser).
 
+### 2026-12-20 — Phase 2 (CP3): domain logic, AI adapter, agent loop
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated (mocked) | `npm test`: domain time/deadline/feasibility/geo, totals, budget, tool schemas (strict-mode check), labels, OpenAI adapter with a fake `fetch` (request shape, error mapping, daily cap), orchestrator with a scripted fake model (36 cases: success, privacy, deadline, preferences, unknown tool, invalid arguments, invented refs, wrong-format reply, duplicate save, turn limit, AI and overall budget, model errors, FR-24 retry resumes only the failed route call, cache reuse, clarification resume, injection escaping) | **136 passed** (11 files) |
+| Live OpenAI | `test/live/openai.live.test.ts`: one real agent run (gpt-5.4-mini, fixture maps, no Google) | **Passed**: plan with gas → coffee; 4 turns; model 5,648 ms; est. USD 0.0024 |
+| Live OpenAI | Model comparison, 4 rounds, 68 runs (see [MODEL_SELECTION.md](MODEL_SELECTION.md)) | gpt-5.4-mini chosen; est. total spend about USD 0.11 |
+| Not yet | Agent through the HTTP API and UI, with real Google | CP4 |
+
+Bugs found and fixed in this phase:
+- **DST gap.** The first version of `instantFromWallClock` chose a time before a spring-forward gap. Rewritten, and covered by a test.
+- **Rejected requests looked temporary.** An OpenAI 400 was reported as "service unavailable, retry". It is now a non-retryable configuration error.
+- **Duplicate proposals left open.** A second `save_trip` in the same turn was left unanswered in the transcript. Duplicates are now answered first.
+- **Prompt rules.** Three rules made the model ask needless questions or use extra turns. They are fixed and recorded in MODEL_SELECTION §4.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.
