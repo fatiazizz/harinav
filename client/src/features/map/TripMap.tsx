@@ -117,7 +117,20 @@ export function TripMap({ plan, focus, navigation = null, position = null }: Pro
         <NavigationLayer navigation={navigation} position={position} />
         {!navigation && plan && (
           <>
+            {/* E02: the other routes Google returned, greyed under the chosen one. */}
+            {plan.routeOptions?.map((o, i) =>
+              i === (plan.selectedRoute ?? 0) ? null : (
+                <Polyline
+                  key={`alt-${i}`}
+                  encodedPath={o.encodedPolyline}
+                  strokeColor="#9aa0a6"
+                  strokeOpacity={0.8}
+                  strokeWeight={4}
+                />
+              ),
+            )}
             <Polyline
+              key={`route-${plan.selectedRoute ?? 0}`}
               encodedPath={plan.encodedPolyline}
               strokeColor="#1a73e8"
               strokeOpacity={0.85}

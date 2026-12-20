@@ -9,7 +9,8 @@ import { listSavedPlaces } from '../places/savedPlaceRepository.js';
 import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
 import { wallClockAt } from '../../domain/timeZone.js';
 import { getMapsProvider, mapsAllowanceLeft } from '../../integrations/maps/index.js';
-import { formatClock } from '../../domain/deadline.js';
+import { formatClock, type TimeSpec } from '../../domain/deadline.js';
+import { deadlineFromText } from '../../domain/deadlineText.js';
 import { preferencesForPlanning } from '../preferences/preferenceRepository.js';
 import { ProviderError, toAppError } from '../../integrations/maps/providerErrors.js';
 import type { LatLng } from '../../integrations/maps/types.js';
@@ -410,6 +411,12 @@ async function mustGet(session: CurrentSession, id: string): Promise<AgentWorkfl
  * start, destination, stops in order with their planned minutes, and route options.
  * Only Google place IDs and the user's own labels travel; no coordinates.
  */
+/** The manual planner accepts 1–1440 minutes; anything else is left for the user to set. */
+function manualDeadline(spec: TimeSpec | null): TimeSpec | null {
+  if (!spec || spec.kind === 'clock') return spec;
+  return spec.minutes >= 1 && spec.minutes <= 1440 ? spec : null;
+}
+
 function fallbackPrefill(row: AgentWorkflowRow) {
   const places = row.execution_data.agent.places;
   const plan = row.plan_data as AgentTripPlan | null;
@@ -438,6 +445,8 @@ function fallbackPrefill(row: AgentWorkflowRow) {
       }),
       avoidTolls: plan.options.avoidTolls,
       avoidHighways: plan.options.avoidHighways,
+      // R02: the deadline travels with the plan (same meaning in both planners, DEC-45).
+      deadline: manualDeadline(plan.agent.deadline),
     };
   }
   // No proposal yet: keep the destination if exactly one named place was found for it.
@@ -468,6 +477,8 @@ function fallbackPrefill(row: AgentWorkflowRow) {
     stops: [],
     avoidTolls: null,
     avoidHighways: null,
+    // R02: no plan yet, so the deadline is read from the user's own words (or left empty).
+    deadline: deadlineFromText(userText(row)),
   };
 }
 

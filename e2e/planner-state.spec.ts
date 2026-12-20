@@ -182,7 +182,8 @@ test.describe('shared planner state (CP4-02, mocked API)', () => {
     await aiTab(page).click();
     await expect(page.locator('blockquote.request')).toHaveText(REQUEST);
     await expect(page.locator('.summary').getByText('Route summary')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Confirm and save trip' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Start navigation' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Save trip for later' })).toBeEnabled();
 
     // One AI run only; switching tabs reads our own server, never plans again or saves.
     expect(calls.aiStarts).toBe(1);

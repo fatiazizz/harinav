@@ -4,12 +4,12 @@ import {
   apiPost,
   type AgentTripPlan,
   type Alternative,
-  type Trip,
   type WorkflowView,
 } from '../../api/client';
 import { formatClock } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
 import { PlanSummary } from '../manual-planner/ManualPlanner';
+import { PlanActions, RouteChoice, type PlanContext } from '../planning/PlanActions';
 import { hasContent, usePlanner, useRefreshWorkflow } from '../planning/plannerStore';
 
 const MAX_TEXT = 1000;
@@ -27,7 +27,7 @@ const TOOL_NAMES: Record<string, string> = {
 
 interface Props {
   location: { state: LocationState; request: () => void };
-  onSaved: (trip: Trip) => void;
+  ctx: PlanContext;
 }
 
 /**
@@ -37,7 +37,7 @@ interface Props {
  * answers and the latest proposal live in the shared planner store, so they
  * survive switching to the manual planner and back.
  */
-export function AiPlanner({ location, onSaved }: Props) {
+export function AiPlanner({ location, ctx }: Props) {
   const { state, dispatch } = usePlanner();
   const { text, answer, workflow } = state.ai;
   const refresh = useRefreshWorkflow();
@@ -127,12 +127,6 @@ export function AiPlanner({ location, onSaved }: Props) {
       dispatch({ type: 'ai/patchPlan', plan: r.plan });
       // Keeps the hand-over to the manual planner in step with the adjusted plan.
       await refresh(workflow!.id);
-    });
-
-  const confirm = () =>
-    act('confirm', async () => {
-      const r = await apiPost<{ trip: Trip }>('/trips', { workflowId: workflow!.id });
-      onSaved(r.trip);
     });
 
   function reset() {
@@ -265,18 +259,19 @@ export function AiPlanner({ location, onSaved }: Props) {
       {workflow?.status === 'awaiting_confirmation' && workflow.plan && (
         <>
           <PlanSummary plan={workflow.plan} />
+          <RouteChoice
+            plan={workflow.plan}
+            workflowId={workflow.id}
+            onPlan={(plan) => dispatch({ type: 'ai/patchPlan', plan: plan as AgentTripPlan })}
+          />
           <AgentDetails plan={workflow.plan} busy={!!busy} onAdjust={(body) => void adjust(body)} />
-          <div className="confirm">
-            <p className="muted">Nothing is saved until you confirm.</p>
-            <button
-              type="button"
-              className="primary"
-              disabled={!!busy || workflow.plan.agent.feasibility.status === 'infeasible'}
-              onClick={confirm}
-            >
-              {busy === 'confirm' ? 'Saving…' : 'Confirm and save trip'}
-            </button>
-          </div>
+          <PlanActions
+            ctx={ctx}
+            workflowId={workflow.id}
+            blocked={!!busy || workflow.plan.agent.feasibility.status === 'infeasible'}
+            name={state.ai.name}
+            onName={(name) => dispatch({ type: 'ai/name', name })}
+          />
         </>
       )}
 

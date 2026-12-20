@@ -11,6 +11,7 @@ import {
 import {
   ApiError,
   apiGet,
+  type DeadlineSpec,
   type LatLng,
   type ManualPrefill,
   type PlanResponse,
@@ -52,6 +53,15 @@ export interface ManualDraft {
   stops: StopDraft[];
   avoidTolls: boolean;
   avoidHighways: boolean;
+  /** R02: arrival deadline or trip-length limit (same kinds as the AI planner, DEC-45). */
+  deadlineKind: 'none' | DeadlineSpec['kind'];
+  /** "HH:MM", for a clock deadline. */
+  deadlineTime: string;
+  deadlineDay: 'today' | 'tomorrow';
+  /** Whole minutes, for "within" and trip-length limits. */
+  deadlineMinutes: string;
+  /** E04: an optional name for the trip, used when it is saved. */
+  name: string;
   /** The last planned route for exactly these inputs; cleared by any change. */
   result: PlanResponse | null;
   /** The GPS fix a "current location" plan was made from. */
@@ -66,6 +76,8 @@ export interface AiDraft {
   text: string;
   answer: string;
   workflow: WorkflowView | null;
+  /** E04: an optional name for the trip, used when it is saved. */
+  name: string;
 }
 
 /** An AI hand-over that could not be applied because the manual draft was edited. */
@@ -86,7 +98,16 @@ export interface PlannerState {
 export type ManualPatch = Partial<
   Pick<
     ManualDraft,
-    'originMode' | 'origin' | 'destination' | 'stops' | 'avoidTolls' | 'avoidHighways'
+    | 'originMode'
+    | 'origin'
+    | 'destination'
+    | 'stops'
+    | 'avoidTolls'
+    | 'avoidHighways'
+    | 'deadlineKind'
+    | 'deadlineTime'
+    | 'deadlineDay'
+    | 'deadlineMinutes'
   >
 >;
 
@@ -94,6 +115,7 @@ export type PlannerAction =
   | { type: 'mode'; mode: 'ai' | 'manual' }
   | { type: 'ai/text'; text: string }
   | { type: 'ai/answer'; answer: string }
+  | { type: 'ai/name'; name: string }
   | { type: 'ai/workflow'; workflow: WorkflowView | null }
   | { type: 'ai/patchPlan'; plan: WorkflowView['plan'] }
   | { type: 'ai/reset' }
@@ -101,6 +123,10 @@ export type PlannerAction =
   /** A change the app made, not the user (e.g. location failed): not an "edit". */
   | { type: 'manual/auto'; patch: ManualPatch }
   | { type: 'manual/result'; result: PlanResponse; plannedFrom: LatLng | null }
+  /** The user chose another of the returned routes (E02): same inputs, new totals. */
+  | { type: 'manual/patchPlan'; plan: TripPlan }
+  /** The trip name only: it never invalidates the planned route. */
+  | { type: 'manual/name'; name: string }
   | { type: 'manual/invalidate' }
   | { type: 'manual/reset' }
   /** Hand the AI planner's places to the manual planner and switch to it. */
@@ -118,6 +144,11 @@ export const emptyManual = (): ManualDraft => ({
   stops: [],
   avoidTolls: false,
   avoidHighways: false,
+  deadlineKind: 'none',
+  deadlineTime: '',
+  deadlineDay: 'today',
+  deadlineMinutes: '',
+  name: '',
   result: null,
   plannedFrom: null,
   edited: false,
@@ -126,7 +157,7 @@ export const emptyManual = (): ManualDraft => ({
 
 export const initialPlannerState = (): PlannerState => ({
   mode: 'ai',
-  ai: { text: '', answer: '', workflow: null },
+  ai: { text: '', answer: '', workflow: null, name: '' },
   manual: emptyManual(),
   pendingTransfer: null,
   declinedKey: null,
@@ -141,7 +172,9 @@ export const newStop = (): StopDraft => ({
 
 /** True when the prefill carries anything worth copying. */
 export function hasContent(p: ManualPrefill | null | undefined): p is ManualPrefill {
-  return !!p && (!!p.destination || p.stops.length > 0 || p.origin?.kind === 'place');
+  return (
+    !!p && (!!p.destination || p.stops.length > 0 || p.origin?.kind === 'place' || !!p.deadline)
+  );
 }
 
 export function transferKey(workflowId: string, prefill: ManualPrefill) {
@@ -174,8 +207,38 @@ export function draftFromPrefill(p: ManualPrefill, sourceKey: string): ManualDra
     })),
     avoidTolls: p.avoidTolls ?? false,
     avoidHighways: p.avoidHighways ?? false,
+    ...deadlineFields(p.deadline ?? null),
+    name: p.name ?? '',
     sourceKey,
   };
+}
+
+/** The form fields for a deadline. */
+export function deadlineFields(
+  d: DeadlineSpec | null,
+): Pick<ManualDraft, 'deadlineKind' | 'deadlineTime' | 'deadlineDay' | 'deadlineMinutes'> {
+  if (!d)
+    return { deadlineKind: 'none', deadlineTime: '', deadlineDay: 'today', deadlineMinutes: '' };
+  return d.kind === 'clock'
+    ? { deadlineKind: 'clock', deadlineTime: d.time, deadlineDay: d.day, deadlineMinutes: '' }
+    : {
+        deadlineKind: d.kind,
+        deadlineTime: '',
+        deadlineDay: 'today',
+        deadlineMinutes: String(d.minutes),
+      };
+}
+
+/** The deadline the form describes; undefined when it is incomplete or invalid. */
+export function deadlineFromDraft(d: ManualDraft): DeadlineSpec | null | undefined {
+  if (d.deadlineKind === 'none') return null;
+  if (d.deadlineKind === 'clock') {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(d.deadlineTime)
+      ? { kind: 'clock', time: d.deadlineTime, day: d.deadlineDay }
+      : undefined;
+  }
+  const minutes = /^\d+$/.test(d.deadlineMinutes) ? Number(d.deadlineMinutes) : NaN;
+  return minutes >= 1 && minutes <= 1440 ? { kind: d.deadlineKind, minutes } : undefined;
 }
 
 /** What the AI planner can hand over right now, if anything. */
@@ -229,6 +292,8 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
       return { ...state, ai: { ...state.ai, text: action.text } };
     case 'ai/answer':
       return { ...state, ai: { ...state.ai, answer: action.answer } };
+    case 'ai/name':
+      return { ...state, ai: { ...state.ai, name: action.name } };
     case 'ai/workflow':
       return { ...state, ai: { ...state.ai, workflow: action.workflow } };
     case 'ai/patchPlan':
@@ -237,7 +302,7 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
         : state;
     case 'ai/reset':
       // Keeps the typed request so it can be edited and sent again.
-      return { ...state, ai: { ...state.ai, answer: '', workflow: null } };
+      return { ...state, ai: { ...state.ai, answer: '', workflow: null, name: '' } };
     case 'manual/edit':
       return {
         ...state,
@@ -254,6 +319,15 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
         ...state,
         manual: { ...state.manual, result: action.result, plannedFrom: action.plannedFrom },
       };
+    case 'manual/patchPlan':
+      return state.manual.result
+        ? {
+            ...state,
+            manual: { ...state.manual, result: { ...state.manual.result, plan: action.plan } },
+          }
+        : state;
+    case 'manual/name':
+      return { ...state, manual: { ...state.manual, name: action.name } };
     case 'manual/invalidate':
       return state.manual.result
         ? { ...state, manual: { ...state.manual, result: null, plannedFrom: null } }

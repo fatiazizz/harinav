@@ -532,11 +532,20 @@ describe('hand-over to the manual planner (CP4-02, DEC-21)', () => {
       ],
       avoidTolls: true,
       avoidHighways: false,
+      deadline: null,
     });
     // No coordinates in the hand-over, and reading it costs no map calls.
     expect(JSON.stringify(wf.fallback)).not.toMatch(/47\.\d|52\.\d/);
     await getWf(cookie, id);
     expect(maps.calls.length).toBe(callsBefore);
+  });
+
+  it('hands the deadline over with the plan, same meaning in both planners (R02)', async () => {
+    const cookie = await guestCookie();
+    useModel(happy({ deadline: { kind: 'relative', minutes: 30, time: null, day: null } }));
+    const id = await plan(cookie);
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.fallback.deadline).toEqual({ kind: 'relative', minutes: 30 });
   });
 
   it('follows the user’s adjustments (shortened stops)', async () => {

@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 // Journey: a guest plans a multi-stop trip with the manual planner and confirms it.
-test('guest plans a trip with one stop, sees it on the map, and confirms it', async ({ page }) => {
+test('guest plans a trip with one stop, sees it on the map, and saves it for later', async ({
+  page,
+}) => {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Plan it myself' }).click();
   await expect(page.getByRole('heading', { name: 'Plan a trip' })).toBeVisible();
@@ -34,15 +36,22 @@ test('guest plans a trip with one stop, sees it on the map, and confirms it', as
   await page.waitForTimeout(1500); // let tiles finish drawing for the screenshot
   await page.screenshot({ path: 'test-results/guest-manual-plan.png' });
 
-  await page.getByRole('button', { name: 'Confirm and save trip' }).click();
-  await expect(page.getByRole('heading', { name: 'Trip saved' })).toBeVisible();
-  await expect(page.getByText('Status: planned')).toBeVisible();
-
-  // Reloading keeps the trip in this guest session (FR-01).
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Your trips' })).toBeVisible();
+  // R09: saving for later is its own choice, separate from starting navigation.
+  await page.getByRole('button', { name: 'Save trip for later' }).click();
+  const detail = page.getByTestId('trip-detail');
+  await expect(detail.getByText('Saved plan')).toBeVisible();
   await expect(
-    page.getByRole('button', { name: /Current location → Signal Hill/ }).first(),
+    detail.getByRole('heading', { name: /Current location → Signal Hill/ }),
+  ).toBeVisible();
+
+  // Reloading keeps the saved plan in this guest session (FR-01), under "Saved plans".
+  await page.reload();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'My trips' })
+    .click();
+  await expect(
+    page.getByTestId('trips-saved').getByRole('button', { name: /Current location → Signal Hill/ }),
   ).toBeVisible();
 });
 

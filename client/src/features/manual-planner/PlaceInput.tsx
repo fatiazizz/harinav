@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError, apiGet, type LatLng, type Suggestion } from '../../api/client';
+import { ApiError, apiGet, type LatLng, type SavedPlace, type Suggestion } from '../../api/client';
 
 /** A place the user picked from Google's suggestions. */
 export interface PickedPlace {
@@ -22,7 +22,12 @@ interface Props {
   resolveArea?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
+  /** E03: the user's saved places, offered first (no Google call to pick one). */
+  savedPlaces?: SavedPlace[];
 }
+
+/** A row in the list: a saved place or a Google suggestion. */
+type Item = { saved: SavedPlace } | { suggestion: Suggestion };
 
 const DEBOUNCE_MS = 350;
 const MIN_CHARS = 2;
@@ -40,11 +45,13 @@ export function PlaceInput({
   resolveArea,
   placeholder,
   autoFocus,
+  savedPlaces = [],
 }: Props) {
   const id = useId();
   const [text, setText] = useState(value?.displayName ?? '');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +114,38 @@ export function PlaceInput({
     };
   }, [text, value, biasKey]);
 
+  const query = text.trim().toLowerCase();
+  const savedMatches = value
+    ? []
+    : savedPlaces.filter((p) => !query || p.label.toLowerCase().includes(query)).slice(0, 5);
+  const items: Item[] = [
+    ...savedMatches.map((saved) => ({ saved })),
+    ...(open ? suggestions.map((suggestion) => ({ suggestion })) : []),
+  ];
+  const showList = items.length > 0 && (open || (focused && savedMatches.length > 0));
+
+  function pickSaved(p: SavedPlace) {
+    // Only the place ID and the user's own name: no coordinates are stored or sent.
+    onChange({
+      placeId: p.placeId,
+      label: p.label,
+      displayName: p.label,
+      secondaryText: 'Saved place',
+    });
+    currentPick.current = p.placeId;
+    setText(p.label);
+    setOpen(false);
+    setFocused(false);
+    setSuggestions([]);
+    setError(null);
+    lastQuery.current = '';
+  }
+
+  function pickItem(item: Item) {
+    if ('saved' in item) pickSaved(item.saved);
+    else pick(item.suggestion);
+  }
+
   function pick(s: Suggestion) {
     const picked: PickedPlace = {
       placeId: s.placeId,
@@ -134,18 +173,19 @@ export function PlaceInput({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!open || suggestions.length === 0) return;
+    if (!showList) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActive((a) => (a + 1) % suggestions.length);
+      setActive((a) => (a + 1) % items.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActive((a) => (a <= 0 ? suggestions.length - 1 : a - 1));
-    } else if (e.key === 'Enter' && active >= 0) {
+      setActive((a) => (a <= 0 ? items.length - 1 : a - 1));
+    } else if (e.key === 'Enter' && active >= 0 && items[active]) {
       e.preventDefault();
-      pick(suggestions[active]!);
+      pickItem(items[active]);
     } else if (e.key === 'Escape') {
       setOpen(false);
+      setFocused(false);
     }
   }
 
@@ -162,7 +202,7 @@ export function PlaceInput({
           autoComplete="off"
           maxLength={120}
           role="combobox"
-          aria-expanded={open}
+          aria-expanded={showList}
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
           onChange={(e) => {
@@ -174,33 +214,52 @@ export function PlaceInput({
             }
           }}
           onKeyDown={onKeyDown}
-          onFocus={() => suggestions.length > 0 && setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onFocus={() => {
+            setFocused(true);
+            if (suggestions.length > 0) setOpen(true);
+          }}
+          onBlur={() =>
+            setTimeout(() => {
+              setOpen(false);
+              setFocused(false);
+            }, 150)
+          }
         />
         {loading && <span className="place-input__spinner" aria-label="Searching" />}
       </div>
       {value && <div className="place-input__secondary">{value.secondaryText}</div>}
       {error && !value && <div className="field-hint field-hint--warn">{error}</div>}
-      {open && suggestions.length > 0 && (
+      {showList && (
         <ul id={`${id}-list`} className="suggestions" role="listbox">
-          {suggestions.map((s, i) => (
+          {items.map((item, i) => (
             <li
-              key={s.placeId}
+              key={'saved' in item ? `saved-${item.saved.id}` : item.suggestion.placeId}
               role="option"
               aria-selected={i === active}
-              className={i === active ? 'active' : ''}
+              className={`${i === active ? 'active' : ''}${'saved' in item ? ' saved' : ''}`}
               onMouseDown={(e) => {
                 e.preventDefault();
-                pick(s);
+                pickItem(item);
               }}
             >
-              <strong>{s.mainText}</strong>
-              <span>{s.secondaryText}</span>
+              {'saved' in item ? (
+                <>
+                  <strong>★ {item.saved.label}</strong>
+                  <span>Saved place</span>
+                </>
+              ) : (
+                <>
+                  <strong>{item.suggestion.mainText}</strong>
+                  <span>{item.suggestion.secondaryText}</span>
+                </>
+              )}
             </li>
           ))}
-          <li className="suggestions__attribution" aria-hidden="true">
-            Powered by Google
-          </li>
+          {open && suggestions.length > 0 && (
+            <li className="suggestions__attribution" aria-hidden="true">
+              Powered by Google
+            </li>
+          )}
         </ul>
       )}
     </div>

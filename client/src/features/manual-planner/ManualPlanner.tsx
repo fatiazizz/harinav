@@ -3,15 +3,18 @@ import {
   ApiError,
   apiPost,
   STOP_CATEGORIES,
+  type AgentTripPlan,
   type PlanResponse,
+  type SavedPlace,
   type StopCategory,
-  type Trip,
   type TripPlan,
 } from '../../api/client';
 import { CATEGORY_LABELS, formatClock, formatDuration, formatKm } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
+import { PlanActions, RouteChoice, type PlanContext } from '../planning/PlanActions';
 import {
   aiHandOver,
+  deadlineFromDraft,
   newStop,
   usePlanner,
   type ManualPatch,
@@ -23,7 +26,9 @@ const MAX_STOPS = 5;
 
 interface Props {
   location: { state: LocationState; request: () => void };
-  onSaved: (trip: Trip) => void;
+  ctx: PlanContext;
+  /** E03: the signed-in user's saved places, offered in every place field. */
+  savedPlaces: SavedPlace[];
 }
 
 /**
@@ -32,11 +37,11 @@ interface Props {
  * reorder them and plan again before confirming. The draft lives in the shared
  * planner store, so switching tabs keeps it.
  */
-export function ManualPlanner({ location, onSaved }: Props) {
+export function ManualPlanner({ location, ctx, savedPlaces }: Props) {
   const { state, dispatch } = usePlanner();
   const draft = state.manual;
   const { originMode, origin, destination, stops, avoidTolls, avoidHighways, result } = draft;
-  const [busy, setBusy] = useState<'planning' | 'saving' | null>(null);
+  const [busy, setBusy] = useState<'planning' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const edit = (patch: ManualPatch) => dispatch({ type: 'manual/edit', patch });
   const aiPlan = aiHandOver(state.ai);
@@ -77,9 +82,21 @@ export function ManualPlanner({ location, onSaved }: Props) {
     (s) => s.minutes === '' || (/^\d+$/.test(s.minutes) && +s.minutes >= 1 && +s.minutes <= 240),
   );
   const originReady = originMode === 'current' ? gps !== null : origin !== null;
+  const deadline = deadlineFromDraft(draft);
   const canPlan =
-    originReady && destination !== null && stops.every((s) => s.place) && stopMinutesValid && !busy;
-  const isEmpty = !origin && !destination && stops.length === 0 && !avoidTolls && !avoidHighways;
+    originReady &&
+    destination !== null &&
+    stops.every((s) => s.place) &&
+    stopMinutesValid &&
+    deadline !== undefined &&
+    !busy;
+  const isEmpty =
+    !origin &&
+    !destination &&
+    stops.length === 0 &&
+    !avoidTolls &&
+    !avoidHighways &&
+    draft.deadlineKind === 'none';
 
   function updateStop(key: string, patch: Partial<StopDraft>) {
     edit({ stops: stops.map((s) => (s.key === key ? { ...s, ...patch } : s)) });
@@ -110,27 +127,13 @@ export function ManualPlanner({ location, onSaved }: Props) {
         })),
         avoidTolls,
         avoidHighways,
+        deadline: deadline ?? null,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       };
       const res = await apiPost<PlanResponse>('/trips/plan/manual', body);
       dispatch({ type: 'manual/result', result: res, plannedFrom: from });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Planning failed. Please try again.');
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function confirm() {
-    if (!result) return;
-    setBusy('saving');
-    setError(null);
-    try {
-      const res = await apiPost<{ trip: Trip }>('/trips', { workflowId: result.workflowId });
-      onSaved(res.trip);
-    } catch (e) {
-      setError(
-        e instanceof ApiError ? e.message : 'The trip could not be saved. Please try again.',
-      );
     } finally {
       setBusy(null);
     }
@@ -245,6 +248,7 @@ export function ManualPlanner({ location, onSaved }: Props) {
             bias={searchBias}
             resolveArea
             placeholder="Search for a place or address"
+            savedPlaces={savedPlaces}
           />
         )}
       </fieldset>
@@ -265,6 +269,7 @@ export function ManualPlanner({ location, onSaved }: Props) {
               bias={searchBias}
               resolveArea={needArea}
               placeholder="e.g. a coffee shop or pharmacy"
+              savedPlaces={savedPlaces}
             />
             <div className="stop-row__details">
               <label>
@@ -346,6 +351,7 @@ export function ManualPlanner({ location, onSaved }: Props) {
           bias={searchBias}
           resolveArea={needArea}
           placeholder="Where are you going?"
+          savedPlaces={savedPlaces}
         />
       </fieldset>
 
@@ -368,6 +374,8 @@ export function ManualPlanner({ location, onSaved }: Props) {
           Avoid highways
         </label>
       </fieldset>
+
+      <DeadlineFields />
 
       <div className="button-row">
         <button type="button" className="primary" disabled={!canPlan} onClick={plan}>
@@ -395,17 +403,22 @@ export function ManualPlanner({ location, onSaved }: Props) {
       )}
 
       {result && <PlanSummary plan={result.plan} />}
-
       {result && (
-        <div className="confirm">
-          <p className="muted">
-            Nothing is saved until you confirm. You can still change or reorder the stops and plan
-            again.
-          </p>
-          <button type="button" className="primary" disabled={busy !== null} onClick={confirm}>
-            {busy === 'saving' ? 'Saving…' : 'Confirm and save trip'}
-          </button>
-        </div>
+        <RouteChoice
+          plan={result.plan}
+          workflowId={result.workflowId}
+          onPlan={(plan) => dispatch({ type: 'manual/patchPlan', plan })}
+        />
+      )}
+      {result && <DeadlineCheck plan={result.plan} />}
+      {result && (
+        <PlanActions
+          ctx={ctx}
+          workflowId={result.workflowId}
+          blocked={busy !== null || result.plan.feasibility?.status === 'infeasible'}
+          name={draft.name}
+          onName={(name) => dispatch({ type: 'manual/name', name })}
+        />
       )}
     </section>
   );
@@ -468,6 +481,97 @@ export function PlanSummary({ plan }: { plan: TripPlan }) {
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/** R02: an arrival time or trip-length limit, with the same meaning as in the AI planner. */
+function DeadlineFields() {
+  const { state, dispatch } = usePlanner();
+  const d = state.manual;
+  const edit = (patch: ManualPatch) => dispatch({ type: 'manual/edit', patch });
+  const invalid = deadlineFromDraft(d) === undefined;
+  return (
+    <fieldset className="deadline" data-testid="deadline-fields">
+      <legend>Arrival time (optional)</legend>
+      <label>
+        <span className="sr-only">Kind of time limit</span>
+        <select
+          value={d.deadlineKind}
+          onChange={(e) => edit({ deadlineKind: e.target.value as typeof d.deadlineKind })}
+        >
+          <option value="none">No time limit</option>
+          <option value="clock">Arrive by a time</option>
+          <option value="relative">Arrive within … minutes</option>
+          <option value="duration">Trip takes at most … minutes</option>
+        </select>
+      </label>
+      {d.deadlineKind === 'clock' && (
+        <>
+          <label>
+            Time
+            <input
+              type="time"
+              value={d.deadlineTime}
+              onChange={(e) => edit({ deadlineTime: e.target.value })}
+            />
+          </label>
+          <label>
+            Day
+            <select
+              value={d.deadlineDay}
+              onChange={(e) => edit({ deadlineDay: e.target.value as 'today' | 'tomorrow' })}
+            >
+              <option value="today">Today</option>
+              <option value="tomorrow">Tomorrow</option>
+            </select>
+          </label>
+        </>
+      )}
+      {(d.deadlineKind === 'relative' || d.deadlineKind === 'duration') && (
+        <label>
+          Minutes
+          <input
+            type="text"
+            inputMode="numeric"
+            size={5}
+            value={d.deadlineMinutes}
+            aria-invalid={invalid}
+            onChange={(e) => edit({ deadlineMinutes: e.target.value.trim() })}
+          />
+        </label>
+      )}
+      {d.deadlineKind === 'relative' && (
+        <p className="field-hint">Counted from now: it assumes you leave now.</p>
+      )}
+      {d.deadlineKind === 'duration' && (
+        <p className="field-hint">Driving plus stops, counted from when you leave.</p>
+      )}
+      {invalid && (
+        <p className="field-hint field-hint--warn">
+          {d.deadlineKind === 'clock' ? 'Choose a time.' : 'Enter whole minutes from 1 to 1440.'}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+/** The deadline check of a manual plan (the AI planner shows its own, with options). */
+function DeadlineCheck({ plan }: { plan: TripPlan }) {
+  const f = plan.feasibility;
+  if (!f || f.status === 'no_deadline' || (plan as AgentTripPlan).agent) return null;
+  return f.status === 'feasible' ? (
+    <p className="ok" data-testid="deadline-check">
+      Arrives before {formatClock(f.deadline)} with {f.spareMinutes} min to spare.
+    </p>
+  ) : (
+    <div className="conflict" role="alert" data-testid="deadline-check">
+      <p>
+        <strong>This plan misses your arrival time.</strong> You asked to arrive by{' '}
+        {formatClock(f.deadline)}, but the estimated arrival is {formatClock(plan.totals.eta)} (
+        {f.shortByMinutes} min late). Remove or shorten a stop, choose a later time, or remove the
+        time limit, then plan again.
+      </p>
     </div>
   );
 }

@@ -648,3 +648,106 @@ button.danger {
   border: 3px solid #fff;
   box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35);
 }
+
+/* ---------------------------------------------------------------- app navigation (R04) */
+.brand {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
+}
+.topnav {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+.topnav button {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.topnav button:hover {
+  background: #f0f4f8;
+}
+.topnav button.on {
+  border-color: var(--border);
+  background: #e8f0fe;
+  font-weight: 600;
+}
+.topnav .nav-live::before {
+  content: '● ';
+  color: #188038;
+}
+.view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+.view-bar__title {
+  font-weight: 600;
+}
+.active-trip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  background: #e6f4ea;
+  border: 1px solid #b7dfc2;
+  border-radius: 6px;
+  padding: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+
+/* ---------------------------------------------------------------- trips, plans, places (R09, E01–E04) */
+.trip-group h3 {
+  font-size: 1rem;
+  margin: 0.8rem 0 0.3rem;
+}
+.trip-name,
+.rename label,
+.add-place label {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+.route-choice,
+.deadline {
+  display: grid;
+  gap: 0.35rem;
+}
+.route-choice label.on {
+  font-weight: 600;
+}
+.deadline label {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-right: 0.6rem;
+}
+.saved-places__list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.add-place {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.6rem;
+  margin-top: 0.6rem;
+}
+.suggestions li.saved strong {
+  color: #1a73e8;
+}

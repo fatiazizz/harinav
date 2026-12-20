@@ -4,7 +4,7 @@ import { expect, test, type Route } from '@playwright/test';
 // Playwright's geolocation override (the same mechanism as Chrome DevTools →
 // Sensors → Location); there is no simulator in the app (DEC-08).
 
-test('live: plan, confirm, start navigation, follow an update, reload, and end the trip', async ({
+test('live: plan, start navigation, follow an update, reload, and end the trip', async ({
   page,
   context,
 }) => {
@@ -22,10 +22,7 @@ test('live: plan, confirm, start navigation, follow an update, reload, and end t
   await page.getByRole('listbox').getByRole('option').first().click();
   await page.getByRole('button', { name: 'Plan route' }).click();
   await expect(page.locator('.summary').getByText('Route summary')).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm and save trip' }).click();
-  await expect(page.getByText('Status: planned')).toBeVisible();
-
-  // Start: the route is recalculated from the current position.
+  // R09: start straight from the plan (nothing is kept as a saved plan).
   await page.getByRole('button', { name: 'Start navigation' }).click();
   const nav = page.getByTestId('navigation');
   await expect(nav.getByRole('heading', { name: 'Navigating' })).toBeVisible();
@@ -154,6 +151,18 @@ test('mocked: an active trip is resumed, and reroutes, deadlines and skips are e
   await page.goto('/');
   await expect(page.getByTestId('nav-resumed')).toBeVisible();
   await expect(page.getByTestId('nav-next')).toContainText('Tim Hortons');
+
+  // R04: leaving the navigation view does not end it; a banner leads back to it.
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Plan' })
+    .click();
+  await expect(page.getByRole('tab', { name: 'Ask HariNav (AI)' })).toBeVisible();
+  await expect(page.getByTestId('active-trip-banner')).toContainText('Trip in progress');
+  await expect(page.getByTestId('navigation')).toBeHidden();
+  await page.getByRole('button', { name: 'Return to navigation' }).click();
+  await expect(page.getByTestId('navigation')).toBeVisible();
+  await expect(page.getByTestId('active-trip-banner')).toHaveCount(0);
   await expect(page.getByTestId('nav-deadline')).toContainText(
     'your time window, counted from when you started',
   );

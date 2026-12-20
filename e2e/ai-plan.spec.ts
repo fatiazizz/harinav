@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 test.describe('AI planning (Capability A, live)', () => {
   test.setTimeout(60_000);
 
-  test('a guest describes a two-stop trip, sees the steps and plan, and confirms it', async ({
+  test('a guest describes a two-stop trip, sees the steps and plan, and saves it', async ({
     page,
   }) => {
     await page.goto('/');
@@ -27,8 +27,8 @@ test.describe('AI planning (Capability A, live)', () => {
     await expect(summary.getByText(/10 min stop \(estimated\)/).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Assumptions' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Confirm and save trip' }).click();
-    await expect(page.getByRole('heading', { name: 'Trip saved' })).toBeVisible();
+    await page.getByRole('button', { name: 'Save trip for later' }).click();
+    await expect(page.getByTestId('trip-detail').getByText('Saved plan')).toBeVisible();
     await expect(page.getByText(/2 stop\(s\)/)).toBeVisible();
   });
 

@@ -140,6 +140,25 @@ export interface TripPlan {
     eta: string;
   };
   computedAt: string;
+  /** Manual planner (R02): the deadline the user set and its check. */
+  deadline?: DeadlineSpec | null;
+  feasibility?: Feasibility;
+  /** Direct trips only (E02): the routes Google returned; `selectedRoute` is in use. */
+  routeOptions?: RouteOption[];
+  selectedRoute?: number;
+}
+
+/** What the user said about arrival (DEC-45), in either planner. */
+export type DeadlineSpec =
+  | { kind: 'clock'; time: string; day: 'today' | 'tomorrow' }
+  | { kind: 'relative'; minutes: number }
+  | { kind: 'duration'; minutes: number };
+
+export interface RouteOption {
+  encodedPolyline: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  isDefault: boolean;
 }
 
 export interface PlanResponse {
@@ -152,6 +171,14 @@ export interface Trip {
   id: string;
   status: 'planned' | 'active' | 'completed' | 'cancelled';
   retainInHistory: boolean;
+  /** A plan the user chose to keep for later (R09); not a history record. */
+  savedPlan: boolean;
+  /** The user's own name (E04), or null. */
+  customName: string | null;
+  /** The name to show: the custom name, or "origin → destination". */
+  title: string;
+  startedAt: string | null;
+  completedAt: string | null;
   originLabel: string;
   destinationLabel: string;
   plannedStopMinutes: number | null;
@@ -187,11 +214,7 @@ export interface AgentTripPlan extends TripPlan {
     assumptions: string[];
     feasibility: Feasibility;
     /** What the user said about arrival (DEC-45). */
-    deadline:
-      | { kind: 'clock'; time: string; day: 'today' | 'tomorrow' }
-      | { kind: 'relative'; minutes: number }
-      | { kind: 'duration'; minutes: number }
-      | null;
+    deadline: DeadlineSpec | null;
     appliedPreferences: {
       key: string;
       value: boolean | number | string;
@@ -222,6 +245,19 @@ export interface ManualPrefill {
   stops: (PrefillPlace & { category: StopCategory; minutes: number | null })[];
   avoidTolls: boolean | null;
   avoidHighways: boolean | null;
+  /** R02: the deadline from the AI request, or null. */
+  deadline?: DeadlineSpec | null;
+  /** E01: the trip's own name, when planning a saved trip again. */
+  name?: string | null;
+}
+
+/** E03: a place the signed-in user saved (Home, Work or a named favourite). */
+export interface SavedPlace {
+  id: string;
+  kind: 'home' | 'work' | 'favorite';
+  label: string;
+  placeId: string;
+  updatedAt: string;
 }
 
 export interface WorkflowView {
