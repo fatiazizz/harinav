@@ -25,6 +25,13 @@ export class ProviderError extends Error {
   get retryable(): boolean {
     return this.kind === 'timeout' || this.kind === 'unavailable';
   }
+
+  /** HariNav's own daily cap (not the provider's): the request was never sent. */
+  get dailyCapSku(): string | null {
+    return this.kind === 'quota' && this.providerStatus?.startsWith('DAILY_CAP_')
+      ? this.providerStatus.slice('DAILY_CAP_'.length)
+      : null;
+  }
 }
 
 /** Converts a provider failure into a short, user-safe API error. */
@@ -38,11 +45,18 @@ export function toAppError(err: ProviderError): AppError {
         'The maps service is not responding. Please try again.',
       );
     case 'quota':
-      return new AppError(
-        503,
-        'maps_quota',
-        "HariNav has reached today's safety limit for this kind of map request, so it is paused until tomorrow (UTC). Nothing was charged for this attempt.",
-      );
+      // Our own daily cap: nothing was sent to Google. Otherwise Google is throttling us.
+      return err.dailyCapSku
+        ? new AppError(
+            503,
+            'maps_daily_limit',
+            "HariNav has reached today's limit for this kind of map request. It resets at midnight UTC. Nothing was charged for this attempt.",
+          )
+        : new AppError(
+            503,
+            'maps_busy',
+            'Google Maps is limiting requests for a moment. Please wait a minute and try again.',
+          );
     case 'configuration':
       return new AppError(
         502,

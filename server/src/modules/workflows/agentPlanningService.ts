@@ -5,7 +5,8 @@ import type { SaveTripArgs } from '../../agent/schemas.js';
 import { emptyState } from '../../agent/tools.js';
 import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
 import { wallClockAt } from '../../domain/timeZone.js';
-import { getMapsProvider } from '../../integrations/maps/index.js';
+import { getMapsProvider, mapsAllowanceLeft } from '../../integrations/maps/index.js';
+import { formatClock } from '../../domain/deadline.js';
 import { ProviderError, toAppError } from '../../integrations/maps/providerErrors.js';
 import type { LatLng } from '../../integrations/maps/types.js';
 import { logger } from '../../lib/logger.js';
@@ -158,7 +159,12 @@ async function execute(
       execution: {
         ...execution,
         clarification: null,
-        error: { code: outcome.code, message: outcome.message, retryable: outcome.retryable },
+        error: {
+          code: outcome.code,
+          message: outcome.message,
+          retryable: outcome.retryable,
+          ...(outcome.limit ? { limit: outcome.limit } : {}),
+        },
       },
       plan: null,
       errorCode: outcome.code,
@@ -417,6 +423,25 @@ export async function getWorkflowView(session: CurrentSession, id: string) {
   }
   const exec = row.execution_data;
   const status = row.status;
+  // The manual planner needs place suggestions and routes; offer it only if both are available.
+  const offerManual = status === 'failed' || status === 'awaiting_clarification';
+  const manualAvailable = offerManual
+    ? await mapsAllowanceLeft(['places_autocomplete', 'routes_compute'])
+    : false;
+  let error = status === 'failed' ? exec.error : null;
+  if (error?.code === 'daily_limit') {
+    const now = new Date();
+    const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+    error = {
+      ...error,
+      message:
+        `${error.message} It resets at ${formatClock(reset, exec.timeZone)} your time; AI planning ` +
+        'cannot continue until then.' +
+        (manualAvailable
+          ? ' You can still plan this trip yourself with “Plan it myself”.'
+          : ' Planning by hand also needs map services that have reached today’s limit, so please try again after the reset.'),
+    };
+  }
   return {
     id: row.id,
     status,
@@ -432,7 +457,8 @@ export async function getWorkflowView(session: CurrentSession, id: string) {
     })),
     plan: status === 'awaiting_confirmation' || status === 'completed' ? row.plan_data : null,
     clarification: status === 'awaiting_clarification' ? exec.clarification : null,
-    error: status === 'failed' ? exec.error : null,
+    error,
+    manualAvailable,
     fallback:
       status === 'failed' || status === 'awaiting_clarification' ? fallbackPrefill(row) : null,
     canRetry: status === 'failed' && !!exec.error?.retryable && exec.retries < MAX_RETRIES,

@@ -271,11 +271,16 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
 
       {workflow && !processing && (
         <div className="button-row">
-          {(workflow.status === 'failed' || workflow.status === 'awaiting_clarification') && (
-            <button type="button" className="secondary" onClick={() => onManual(workflow.fallback)}>
-              Plan it myself
-            </button>
-          )}
+          {(workflow.status === 'failed' || workflow.status === 'awaiting_clarification') &&
+            workflow.manualAvailable && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => onManual(workflow.fallback)}
+              >
+                Plan it myself
+              </button>
+            )}
           <button type="button" className="link" onClick={reset}>
             Start over
           </button>

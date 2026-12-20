@@ -5,6 +5,7 @@ import { createApp } from '../../src/app.js';
 import { env } from '../../src/config/env.js';
 import { pool } from '../../src/db/pool.js';
 import { setMapsProvider } from '../../src/integrations/maps/index.js';
+import { ProviderError } from '../../src/integrations/maps/providerErrors.js';
 import { settled } from '../../src/modules/workflows/agentPlanningService.js';
 import { SESSION_COOKIE } from '../../src/modules/sessions/sessionPolicy.js';
 import { FixtureMaps } from '../../eval/fixtureMaps.js';
@@ -463,5 +464,39 @@ describe('ownership, concurrency and limits (FR-33, AR-16)', () => {
     const third = await post(cookie, '/api/trips/plan', body, limited);
     expect(third.status).toBe(429);
     expect(third.body.error.limit).toBe('ai_plan_daily');
+  });
+});
+
+describe('daily usage limits (cost controls)', () => {
+  it('explains which limit was reached, when it resets, and offers manual planning only if it can work', async () => {
+    const cookie = await guestCookie();
+    maps.searchText = async () => {
+      throw new ProviderError('google_maps', 'quota', 'DAILY_CAP_places_text_search');
+    };
+    useModel([tools(geocodeAvalon())]);
+    const id = await plan(cookie);
+    let wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.error).toMatchObject({
+      code: 'daily_limit',
+      retryable: false,
+      limit: { service: 'google_maps', sku: 'places_text_search' },
+    });
+    expect(wf.error.message).toMatch(/today's limit for place searches/);
+    expect(wf.error.message).toMatch(/resets at 8:30 PM your time/);
+    expect(wf.error.message).toMatch(/plan this trip yourself/);
+    expect(wf.canRetry).toBe(false);
+    expect(wf.manualAvailable).toBe(true);
+    expect(wf.steps[0].summary).toBe("Stopped: today's limit reached");
+
+    // If route calculations are also at their cap, manual planning is not suggested.
+    await pool.query(
+      `INSERT INTO provider_usage_daily (sku, usage_day, call_count)
+       VALUES ('routes_compute', (now() AT TIME ZONE 'utc')::date, $1)`,
+      [env.MAPS_DAILY_CAP_ROUTES],
+    );
+    wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.manualAvailable).toBe(false);
+    expect(wf.error.message).not.toMatch(/plan this trip yourself/);
+    expect(wf.error.message).toMatch(/try again after the reset/);
   });
 });

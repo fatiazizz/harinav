@@ -194,7 +194,14 @@ export interface WorkflowView {
     question: string;
     candidates: { ref: string; placeId: string; name: string; address: string }[];
   } | null;
-  error: { code: string; message: string; retryable: boolean } | null;
+  error: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    limit?: { service: 'google_maps' | 'openai'; sku: string };
+  } | null;
+  /** False when the map services the manual planner needs have reached today's limit. */
+  manualAvailable: boolean;
   fallback: {
     destination: PrefillPlace | null;
     stops: (PrefillPlace & { category: StopCategory; minutes: number | null })[];

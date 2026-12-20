@@ -16,6 +16,23 @@ export const mapsLimits: UsageLimits = {
 
 let provider: MapsProvider | null = null;
 
+/**
+ * True if every listed Google category still has allowance today (read-only;
+ * nothing is counted). Used to decide whether to offer the manual planner.
+ */
+export async function mapsAllowanceLeft(skus: (keyof typeof mapsLimits)[]): Promise<boolean> {
+  const { rows } = await pool.query<{ sku: string; call_count: number }>(
+    `SELECT sku, call_count FROM provider_usage_daily
+      WHERE usage_day = (now() AT TIME ZONE 'utc')::date AND sku = ANY($1)`,
+    [skus],
+  );
+  return skus.every((sku) => {
+    const cap = mapsLimits[sku] ?? 0;
+    const used = rows.find((r) => r.sku === sku)?.call_count ?? 0;
+    return cap > 0 && used < cap;
+  });
+}
+
 /** The configured maps provider. Throws a clear 503 if the server key is missing. */
 export function getMapsProvider(): MapsProvider {
   if (provider) return provider;

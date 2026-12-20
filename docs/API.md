@@ -73,7 +73,16 @@ table under `openai_requests`):
 - Worst case if every Google cap were hit on one day, ignoring free usage: about USD 5.50. In practice
   this project's usage stays inside the monthly free amounts.
 - A cap of `0` disables that category. When a cap is reached, the API answers
-  `503 maps_quota`: "HariNav has reached today's safety limit for this kind of map request…".
+  `503 maps_daily_limit` (nothing is sent to Google; it resets at midnight UTC). If Google
+  itself throttles us (its own HTTP 429), the answer is `503 maps_busy`: temporary, so retry
+  in a minute.
+- In AI planning the same distinction applies:
+  - `daily_limit` (not retryable) names the limit (`error.limit`) and the reset time in the user's
+    time zone. It suggests "Plan it myself" only if place suggestions and routes still have allowance
+    (`manualAvailable`).
+  - `provider_busy` is retryable.
+- 2026-12-20: the text-search cap was raised from 60 to 150 in the owner's `server/.env`, for
+  development, UAT and demo preparation. The default in code stays 60.
 - If the counter cannot be written, the call is **not** made (fail closed).
 - Autocomplete uses session tokens; a session ending in a location-only Place Details call makes
   requests 13+ of that session free (the first 12 are still billed).
@@ -271,7 +280,8 @@ The state of a plan: the caller's own session or account only; otherwise `404`.
 - `clarification`: `{ question, candidates: [{ ref, placeId, name, address }] }`, verified places only.
 - `error`: `{ code, message, retryable }`. Codes:
   - `budget_exhausted`, `turn_limit`, `provider_unavailable`, `interrupted`, `internal_error`: retryable
-  - `provider_quota`, `provider_configuration`, `cannot_plan`, `model_refused`, `route_not_possible`: not retryable
+  - `provider_busy` (Google or OpenAI throttling for a moment): retryable
+  - `daily_limit`, `provider_configuration`, `cannot_plan`, `model_refused`, `route_not_possible`: not retryable
 - `fallback` (when failed or asking): what the manual planner should start with (DEC-21), `{ destination, stops }`.
 - `plan.agent.feasibility`: `no_deadline` | `feasible { deadline, spareMinutes }` | `infeasible { deadline, shortByMinutes, alternatives[] }`.
 - A run cut off by a server restart is reported as `failed` / `interrupted` and can be retried.

@@ -293,3 +293,14 @@ describe('OpenAIAdapter (fake fetch, no network)', () => {
     expect(f.requests).toHaveLength(1);
   });
 });
+
+describe('map errors shown to the user', () => {
+  it('tells HariNav’s daily cap apart from Google throttling', async () => {
+    const { toAppError } = await import('../../src/integrations/maps/providerErrors.js');
+    const cap = toAppError(new ProviderError('google_maps', 'quota', 'DAILY_CAP_routes_compute'));
+    expect(cap).toMatchObject({ status: 503, code: 'maps_daily_limit' });
+    const busy = toAppError(new ProviderError('google_maps', 'quota', 'RESOURCE_EXHAUSTED'));
+    expect(busy).toMatchObject({ status: 503, code: 'maps_busy' });
+    expect(busy.message).toMatch(/wait a minute/);
+  });
+});

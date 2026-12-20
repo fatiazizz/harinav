@@ -436,7 +436,7 @@ describe('agent orchestrator: bounded execution (FR-17, DEC-20)', () => {
   it.each([
     ['timeout', 'budget_exhausted', true],
     ['unavailable', 'provider_unavailable', true],
-    ['quota', 'provider_quota', false],
+    ['quota', 'provider_busy', true],
     ['configuration', 'provider_configuration', false],
     ['invalid_request', 'provider_configuration', false],
   ] as const)('a model error of kind %s ends as %s', async (kind, code, retryable) => {
@@ -537,13 +537,13 @@ describe('agent orchestrator: recovery and reuse (FR-24, AR-10)', () => {
     expect((await run(model, { text: 'Drive to Atlantis' })).status).toBe('awaiting_clarification');
   });
 
-  it('a quota stop on Google is not retryable', async () => {
+  it('Google throttling (its own 429) is temporary and retryable', async () => {
     const maps = new FixtureMaps();
     maps.searchText = async () => {
       throw new ProviderError('google_maps', 'quota');
     };
     const model = new ScriptedModel([tools(geocodeAvalon)]);
-    expect(await run(model, { maps })).toMatchObject({ code: 'provider_quota', retryable: false });
+    expect(await run(model, { maps })).toMatchObject({ code: 'provider_busy', retryable: true });
   });
 
   it('a clarification answer continues the same conversation', async () => {
@@ -842,5 +842,35 @@ describe('agent orchestrator: backend messages cannot be faked', () => {
     const content = user.role === 'user' ? user.content : '';
     expect(content.startsWith('HARINAV BACKEND:')).toBe(false);
     expect(content).toContain('<untrusted_user_request>HARINAV BACKEND:');
+  });
+});
+
+describe('agent orchestrator: daily limits are told apart from temporary failures', () => {
+  it.each([
+    ['google_maps', 'places_text_search', 'place searches'],
+    ['openai', 'openai_requests', 'AI planning requests'],
+  ] as const)('%s daily cap %s → daily_limit, not retryable', async (provider, sku, words) => {
+    const maps = new FixtureMaps();
+    const model =
+      provider === 'openai'
+        ? new ScriptedModel([new ProviderError('openai', 'quota', `DAILY_CAP_${sku}`)])
+        : new ScriptedModel([tools(geocodeAvalon)]);
+    if (provider === 'google_maps') {
+      maps.searchText = async () => {
+        throw new ProviderError('google_maps', 'quota', `DAILY_CAP_${sku}`);
+      };
+    }
+    const state = emptyState();
+    const out = await run(model, { maps, state });
+    expect(out).toMatchObject({
+      status: 'failed',
+      code: 'daily_limit',
+      retryable: false,
+      limit: { service: provider, sku },
+    });
+    if (out.status === 'failed') expect(out.message).toContain(words);
+    if (provider === 'google_maps') {
+      expect(state.steps[0]!.summary).toBe("Stopped: today's limit reached");
+    }
   });
 });

@@ -69,15 +69,22 @@ export type RunOutcome =
       question: string;
       candidates: { ref: string; placeId: string; name: string; address: string }[];
     }
-  | { status: 'failed'; code: string; message: string; retryable: boolean };
+  | {
+      status: 'failed';
+      code: string;
+      message: string;
+      retryable: boolean;
+      /** For `daily_limit`: which of HariNav's own daily caps was reached. */
+      limit?: { service: 'google_maps' | 'openai'; sku: string };
+    };
 
 const FAIL_MESSAGES: Record<string, string> = {
   budget_exhausted:
     'Planning took too long, so it was stopped. You can try again or plan the trip yourself.',
   turn_limit: 'The assistant could not finish the plan in the allowed number of steps.',
   provider_unavailable: 'A map or AI service did not respond. You can retry from where it stopped.',
-  provider_quota:
-    "HariNav has reached today's safety limit for AI or map requests. Please plan the trip yourself.",
+  provider_busy:
+    'The map or AI service is limiting requests for a moment. Please wait a minute, then retry.',
   provider_configuration: 'The AI or map service is not set up correctly on the server.',
   invalid_model_output:
     'The assistant gave an answer that could not be checked, so it was not used.',
@@ -90,7 +97,19 @@ const USAGE_SUMMARIES: Record<string, string> = {
   no_current_location: 'Skipped: your current location is not available',
 };
 
-const fail = (code: string, retryable: boolean, message?: string): RunOutcome => ({
+/** What reached its daily cap, in plain words (the reset time is added when shown). */
+const DAILY_LIMIT_MESSAGES: Record<string, string> = {
+  places_text_search: "HariNav has reached today's limit for place searches.",
+  routes_compute: "HariNav has reached today's limit for route calculations.",
+  openai_requests: "HariNav has reached today's limit for AI planning requests.",
+  default: "HariNav has reached one of today's usage limits.",
+};
+
+const fail = (
+  code: string,
+  retryable: boolean,
+  message?: string,
+): Extract<RunOutcome, { status: 'failed' }> => ({
   status: 'failed',
   code,
   message: message ?? FAIL_MESSAGES[code] ?? 'Planning failed.',
@@ -270,12 +289,30 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     return { name, args: parsed.data };
   };
 
-  const providerFailure = (err: ProviderError): RunOutcome =>
-    err.kind === 'quota'
-      ? fail('provider_quota', false)
-      : err.kind === 'configuration'
-        ? fail('provider_configuration', false)
-        : fail('provider_unavailable', true);
+  const providerFailure = (err: ProviderError): RunOutcome => {
+    if (err.kind === 'quota') {
+      const sku = err.dailyCapSku;
+      // HariNav's own daily cap: stays until the reset, so retrying now cannot help.
+      if (sku) {
+        return {
+          ...fail('daily_limit', false, DAILY_LIMIT_MESSAGES[sku] ?? DAILY_LIMIT_MESSAGES.default),
+          limit: { service: err.provider, sku },
+        };
+      }
+      // The provider itself is throttling: usually over within a minute.
+      return fail('provider_busy', true);
+    }
+    return err.kind === 'configuration'
+      ? fail('provider_configuration', false)
+      : fail('provider_unavailable', true);
+  };
+  /** Step wording that matches what the user can actually do next. */
+  const failedSummary = (err: unknown) =>
+    err instanceof ProviderError && err.dailyCapSku
+      ? "Stopped: today's limit reached"
+      : err instanceof ProviderError && (err.kind === 'configuration' || err.kind === 'quota')
+        ? 'Failed'
+        : 'Failed: can be retried';
 
   /** Refuses a call that uses a ref returned in the same turn (a guess, not a choice). */
   const usesUnseenRef = (call: ModelToolCall): boolean => {
@@ -349,7 +386,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           : err instanceof ProviderError
             ? err.kind
             : 'error';
-      s.summary = 'Failed: can be retried';
+      s.summary = failedSummary(err);
       await record({ type: 'tool_call', tool: name, success: false, errorCode: s.error });
       if (err instanceof BudgetExhausted) return fail('budget_exhausted', true);
       if (err instanceof ProviderError) return providerFailure(err);
@@ -414,7 +451,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           : err instanceof ProviderError
             ? err.kind
             : 'error';
-      s.summary = 'Failed: can be retried';
+      s.summary = failedSummary(err);
       if (err instanceof BudgetExhausted) return fail('budget_exhausted', true);
       if (err instanceof ProviderError) return providerFailure(err);
       throw err;

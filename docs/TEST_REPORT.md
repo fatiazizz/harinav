@@ -179,6 +179,35 @@ Bugs found and fixed in this phase (all from live runs):
 - Alarming wording on refused steps.
 - The evaluation fixture's California route line.
 
+### UAT-002 — AI planning stopped by a daily limit during the owner's CP4 testing (fixed)
+
+- **What the owner saw:** "Find place — Failed: can be retried. HariNav has reached today's safety
+  limit for AI or map requests. Please plan the trip yourself."
+- **Which limit:** HariNav's own daily cap for Google **Text Search** (`places_text_search`), with
+  60 of 60 used on 2026-12-20 (UTC). This was not a Google quota: the refused call was never sent.
+  All other services were below their limits.
+- **Cause:**
+  - About 44 of the 60 searches came from Claude's live browser tests and screenshots before
+    19:20 UTC; about 16 came from the owner's testing.
+  - A two-stop AI plan uses about 3 searches, so 60 allowed only about 20 plans a day.
+- **Message problems:**
+  - It said "can be retried" although retrying could not work before the reset.
+  - It did not say which limit was reached or when it resets.
+  - It suggested manual planning without checking that manual planning could work.
+- **Fix:**
+  - **Limit raised (owner decision).** The text-search cap is now 150, in `server/.env` only.
+    Counters were kept: nothing was reset or deleted.
+  - **New errors.** HariNav's daily cap gives `daily_limit`: not retryable, names the limit, gives
+    the reset time in the user's time zone, and offers "Plan it myself" only if place suggestions
+    and routes still have allowance. A provider's own throttling gives `provider_busy`, which is
+    retryable. The manual planner gets `maps_daily_limit` or `maps_busy` to match.
+  - **Clearer step wording.** The step now reads "Stopped: today's limit reached".
+- **Tests:**
+  - `npm test`: 172 passed, including new unit and integration cases for both kinds of limit and
+    for the manual-planner offer.
+  - Not re-run live, so none of the owner's remaining search allowance was spent.
+  - **Owner re-test pending.**
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.
