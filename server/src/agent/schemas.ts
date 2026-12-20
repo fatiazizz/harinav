@@ -21,6 +21,17 @@ const ORIGIN_REF = '^(CURRENT_LOCATION|place:[0-9]{1,3})$';
 const placeRef = z.string().regex(new RegExp(PLACE_REF));
 const routeRef = z.string().regex(new RegExp(ROUTE_REF));
 const originRef = z.string().regex(new RegExp(ORIGIN_REF));
+/**
+ * A short kind of place in plain words ("ice cream shop"). Letters, digits, spaces and a
+ * few joining characters only: it becomes a Google search text, nothing else.
+ */
+const KEYWORD = z
+  .string()
+  .trim()
+  .min(2)
+  .max(40)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} '&-]*$/u, 'plain words only');
+
 /** The user's own words for a place, e.g. "coffee", "Avalon Mall". */
 const label = z.string().trim().min(1).max(80);
 
@@ -70,7 +81,9 @@ export const ToolArgs = {
   }),
   search_nearby_places: z
     .strictObject({
-      category: z.enum(SEARCH_CATEGORIES as [string, ...string[]]),
+      category: z.enum(STOP_CATEGORIES),
+      /** Only with category "other": the user's words for the kind of place (R03). */
+      keyword: KEYWORD.nullable().default(null),
       along_route: routeRef.nullable(),
       near: originRef.nullable(),
       max_results: z.number().int().min(1).max(5),
@@ -78,6 +91,10 @@ export const ToolArgs = {
     .refine(
       (a) => (a.along_route === null) !== (a.near === null),
       'give exactly one of along_route or near',
+    )
+    .refine(
+      (a) => (a.category === 'other') === (a.keyword !== null),
+      'category "other" needs a keyword; other categories take keyword null',
     ),
   compute_route: z.strictObject({
     origin: originRef,
@@ -115,7 +132,6 @@ export const TOOL_NAMES = Object.keys(ToolArgs) as ToolName[];
 export type SaveTripArgs = z.infer<(typeof ToolArgs)['save_trip']>;
 
 const category = { type: 'string', enum: [...STOP_CATEGORIES] };
-const searchCategory = { type: 'string', enum: SEARCH_CATEGORIES };
 
 export const TOOL_SPECS: { name: ToolName; description: string; parameters: object }[] = [
   {
@@ -135,9 +151,16 @@ export const TOOL_SPECS: { name: ToolName; description: string; parameters: obje
     name: 'search_nearby_places',
     description:
       'Find places of a category (e.g. gas_station, coffee) along a computed route (`along_route`) or near a place (`near`). ' +
-      'Give exactly one of the two. Prefer along_route for stops "on the way".',
+      'Give exactly one of the two. Prefer along_route for stops "on the way". ' +
+      'For a kind of place with no category (ice cream, bakery…), use category "other" with keyword = the user\'s words.',
     parameters: obj({
-      category: searchCategory,
+      category,
+      keyword: nullable({
+        type: 'string',
+        maxLength: 40,
+        description:
+          'Only with category "other": the kind of place in the user\'s words, e.g. "ice cream shop". Otherwise null.',
+      }),
       along_route: nullable({ type: 'string', pattern: ROUTE_REF }),
       near: nullable({ type: 'string', pattern: ORIGIN_REF }),
       max_results: { type: 'integer', minimum: 1, maximum: 5 },

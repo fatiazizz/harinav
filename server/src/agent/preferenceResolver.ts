@@ -13,6 +13,14 @@ import type { SaveTripArgs } from './schemas.js';
  * - a fuel type applies only when the trip has a fuel or charging stop.
  * Every applied preference is listed, with any it overrode for this trip only.
  */
+export interface UnusedPreference {
+  key: AppliedPreference['key'];
+  value: boolean | number | string;
+  /** no_fuel_stop: the trip has no fuel or charging stop; no_stops: no stops at all;
+   * your_times: the request gave a time for every stop. */
+  reason: 'no_fuel_stop' | 'no_stops' | 'your_times';
+}
+
 export function resolvePreferences(proposal: SaveTripArgs, saved: AppliedPreference[]) {
   const applied: AppliedPreference[] = [];
   const notes: string[] = [];
@@ -59,19 +67,33 @@ export function resolvePreferences(proposal: SaveTripArgs, saved: AppliedPrefere
   const fuelStops = proposal.stops.filter(
     (s) => s.category === 'gas_station' || s.category === 'ev_charging',
   );
+  // Saved preferences that did not shape this trip are listed too, with the reason (R05).
+  const unused: UnusedPreference[] = [];
   if (fuel && fuelStops.length > 0) {
-    applied.push({ key: 'preferred_fuel_type', value: fuel.value, source: 'saved' });
-    if (fuel.value === 'electric' && fuelStops.some((s) => s.category === 'gas_station')) {
-      notes.push(
-        'Your saved fuel type is electric, but this plan has a gas station stop as your request said.',
-      );
+    const wantsGas = fuelStops.some((s) => s.category === 'gas_station');
+    const wantsCharge = fuelStops.some((s) => s.category === 'ev_charging');
+    const savedElectric = fuel.value === 'electric';
+    if ((savedElectric && wantsGas) || (!savedElectric && wantsCharge)) {
+      // The request asked for a different kind of fuel stop: it wins, for this trip only.
+      applied.push({
+        key: 'preferred_fuel_type',
+        value: savedElectric ? 'gasoline' : 'electric',
+        source: 'request',
+        overrides: fuel.value,
+      });
+    } else {
+      applied.push({ key: 'preferred_fuel_type', value: fuel.value, source: 'saved' });
     }
-    if (fuel.value !== 'electric' && fuelStops.some((s) => s.category === 'ev_charging')) {
-      notes.push(
-        `Your saved fuel type is ${String(fuel.value)}, but this plan has a charging stop as your request said.`,
-      );
-    }
+  } else if (fuel) {
+    unused.push({ key: 'preferred_fuel_type', value: fuel.value, reason: 'no_fuel_stop' });
+  }
+  if (preferredMinutes && !usedPreferredMinutes) {
+    unused.push({
+      key: 'preferred_stop_duration_minutes',
+      value: preferredMinutes.value,
+      reason: proposal.stops.length === 0 ? 'no_stops' : 'your_times',
+    });
   }
 
-  return { avoidTolls, avoidHighways, durations, applied, notes };
+  return { avoidTolls, avoidHighways, durations, applied, unused, notes };
 }

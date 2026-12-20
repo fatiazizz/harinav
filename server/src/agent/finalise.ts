@@ -5,7 +5,7 @@ import { computeTotals } from '../domain/tripTotals.js';
 import type { LatLng, MapsProvider, RouteResult } from '../integrations/maps/types.js';
 import type { PlanPoint, TripPlan } from '../modules/planning/planTypes.js';
 import type { SaveTripArgs } from './schemas.js';
-import { resolvePreferences } from './preferenceResolver.js';
+import { resolvePreferences, type UnusedPreference } from './preferenceResolver.js';
 import { repairStopOrder } from './stopOrder.js';
 import { findPlace, ToolUsageError, type AgentState } from './tools.js';
 
@@ -37,6 +37,8 @@ export interface AgentPlanDetails {
   deadline: TimeSpec | null;
   departure: TimeSpec | null;
   appliedPreferences: AppliedPreference[];
+  /** Saved preferences that did not shape this trip, and why (R05). */
+  unusedPreferences?: UnusedPreference[];
   /** Notes such as a label replaced because it was not the user's own words. */
   notes: string[];
   /** The validated proposal, kept so the user's adjustments (skip, reorder, later deadline)
@@ -237,6 +239,7 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
         deadline: proposal.deadline ? toSpec(proposal.deadline) : null,
         departure: proposal.departure ? toSpec(proposal.departure) : null,
         appliedPreferences: prefs.applied,
+        unusedPreferences: prefs.unused,
         notes,
         proposal,
       },

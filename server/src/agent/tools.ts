@@ -8,7 +8,8 @@ import {
 import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
-import { escapeText } from './prompts/tripPlanner.v4.js';
+import { escapeText } from './prompts/tripPlanner.v5.js';
+import { matchStrength } from './placeMatch.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
 
@@ -57,6 +58,9 @@ export interface AgentState {
   steps: StepRecord[];
   turns: number;
   aiMs: number;
+  /** Places offered in the last question to the user, and those the user has answered about. */
+  offeredRefs?: string[];
+  answeredRefs?: string[];
 }
 
 export const emptyState = (): AgentState => ({
@@ -194,9 +198,20 @@ export async function runTool(
       const places = found.map((p) =>
         registerPlace(ctx.state, { ...p, via: 'geocode', query: a.query }),
       );
+      // Whether each name matches the words searched for is decided here, not by the model.
+      const matches = places.map((p) => matchStrength(a.query, p) === 'strong');
       return {
         result: places.length
-          ? { candidates: candidatesForModel(places, near, a.near === 'CURRENT_LOCATION') }
+          ? {
+              candidates: candidatesForModel(places, near, a.near === 'CURRENT_LOCATION').map(
+                (c, i) => ({ ...c, name_matches_query: matches[i] }),
+              ),
+              ...(matches.some(Boolean)
+                ? {}
+                : {
+                    note: 'No candidate name matches these words. Never use one of them instead: ask the user (no exact match).',
+                  }),
+            }
           : { candidates: [], note: 'No place found. Do not invent one.' },
         summary: `Searched for “${clean(a.query, 60)}”: ${places.length} result(s)`,
       };
@@ -215,7 +230,7 @@ export async function runTool(
       const near = anchorPoint(ctx, a.near);
       const found = await ctx.maps.searchText(
         {
-          query: SEARCH_TEXT[a.category]!,
+          query: a.category === 'other' ? a.keyword! : SEARCH_TEXT[a.category]!,
           ...(route ? { alongPolyline: route.encodedPolyline } : near ? { bias: near } : {}),
           // Along a route, ask for more (same price per request) and keep the closest.
           maxResults: route ? ALONG_ROUTE_POOL : a.max_results,
@@ -239,7 +254,8 @@ export async function runTool(
             ? {
                 along: {
                   routeRef: route.ref,
-                  category: a.category,
+                  // Two free-text searches are different searches (stop-order repair).
+                  category: a.category === 'other' ? `other:${a.keyword}` : a.category,
                   alongM: pos.alongRouteMeters,
                   offM: pos.offRouteMeters,
                 },
@@ -276,7 +292,7 @@ export async function runTool(
               }
             : {}),
         },
-        summary: `Looked for ${a.category.replace('_', ' ')} ${route ? 'along the route' : 'nearby'}: ${places.length} found`,
+        summary: `Looked for ${a.category === 'other' ? `“${clean(a.keyword!, 40)}”` : a.category.replace('_', ' ')} ${route ? 'along the route' : 'nearby'}: ${places.length} found`,
       };
     }
     case 'compute_route': {

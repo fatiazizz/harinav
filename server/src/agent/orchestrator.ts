@@ -4,7 +4,7 @@ import { BudgetExhausted, PlanningBudget } from './budget.js';
 import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
 import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
 import { estimateCostUsd } from './pricing.js';
-import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v4.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v5.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,
@@ -14,7 +14,14 @@ import {
   type SaveTripArgs,
   type ToolName,
 } from './schemas.js';
-import { runTool, ToolUsageError, type AgentState, type StepRecord } from './tools.js';
+import {
+  runTool,
+  ToolUsageError,
+  type AgentState,
+  type PlaceEntry,
+  type StepRecord,
+} from './tools.js';
+import { checkChoice, groundedIn, isKindOnly, mentionedIn } from './placeMatch.js';
 
 export const MAX_TURNS = 6;
 
@@ -176,6 +183,9 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     ];
     transcript.pending = [];
   } else if (input.mode.kind === 'clarify') {
+    // The places offered in the question have now been answered about by the user.
+    state.answeredRefs = [...(state.answeredRefs ?? []), ...(state.offeredRefs ?? [])];
+    state.offeredRefs = [];
     // Unanswered calls from the clarification turn are closed first.
     for (const c of transcript.pending) {
       transcript.messages.push({ role: 'tool', tool_call_id: c.id, content: '{"skipped":true}' });
@@ -425,6 +435,23 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (!v) return null;
     if (usesUnseenRef(call)) return null;
     proposed = v.args as SaveTripArgs;
+    // Deterministic destination check (R11, R01): before any route is computed.
+    const problem = await checkPlaces(proposed);
+    if (problem) {
+      const s = step('save_trip');
+      s.status = 'completed';
+      s.summary = problem.summary;
+      answer(call, { status: 'needs_user_choice' });
+      if (problem.kind === 'none_found') {
+        return fail('no_match', false, problem.question);
+      }
+      state.offeredRefs = problem.candidates.map((c) => c.ref);
+      return {
+        status: 'awaiting_clarification',
+        question: problem.question,
+        candidates: problem.candidates.map(candidateView),
+      };
+    }
     const s = step('save_trip');
     const t0 = performance.now();
     try {
@@ -489,38 +516,138 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
 
   let autoContinued = false;
   let genericRedirected = false;
+  let progressRedirected = false;
+  let matchRedirected = false;
   let autoNote: string | null = null;
-  /** The one candidate a question is about, if it was the only result for the user's words. */
-  const singleMatch = (refs: string[]) => {
+
+  const userText = input.userText;
+  const reference = (): LatLng | null => input.currentLocation;
+  const sameSearch = (p: PlaceEntry) =>
+    state.places.filter((x) => x.via === 'geocode' && x.query === p.query);
+  const picked = (p: PlaceEntry) => !!p.chosenByUser || (state.answeredRefs ?? []).includes(p.ref);
+
+  /**
+   * The one place a question is about, when the backend can tell it is a sure match:
+   * the only distinct result for the user's own words, and its name matches them.
+   */
+  const sureSingle = (refs: string[]) => {
     if (refs.length !== 1) return null;
     const p = state.places.find((x) => x.ref === refs[0]);
-    if (!p || p.via !== 'geocode' || !p.query) return null;
-    const sameQuery = state.places.filter((x) => x.via === 'geocode' && x.query === p.query);
-    return sameQuery.length === 1 ? p : null;
+    if (!p || p.via !== 'geocode' || !p.query || !groundedIn(p.query, userText)) return null;
+    const check = checkChoice({
+      userWords: p.query,
+      chosen: p,
+      results: sameSearch(p),
+      from: reference(),
+      pickedByUser: false,
+    });
+    return check.ok && !isKindOnly(p.query) ? p : null;
   };
 
-  // The one geocoded place, for a query with exactly one result, whose name contains the
-  // user's words (ignoring case and punctuation). Null when there is any doubt.
-  let matchRedirected = false;
-  const containingMatch = () => {
-    const norm = (x: string) =>
-      x
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-    const found = state.places.filter((x) => x.via === 'geocode' && x.query);
-    const queries = [...new Set(found.map((x) => x.query!))];
+  /** A search for the user's words whose one distinct result surely matches them. */
+  const sureMatchForRefusal = () => {
+    const queries = [
+      ...new Set(state.places.filter((x) => x.via === 'geocode' && x.query).map((x) => x.query!)),
+    ];
     for (const q of queries) {
-      const hits = found.filter((x) => x.query === q);
-      const words = norm(q);
-      if (
-        hits.length === 1 &&
-        words.length >= 3 &&
-        ` ${norm(hits[0]!.name)} `.includes(` ${words} `)
-      )
-        return hits[0]!;
+      const hits = state.places.filter((x) => x.via === 'geocode' && x.query === q);
+      const sure = hits.length >= 1 ? sureSingle([hits[0]!.ref]) : null;
+      if (sure && hits.length === 1) return sure;
     }
     return null;
+  };
+
+  const candidateView = (p: PlaceEntry) => ({
+    ref: p.ref,
+    placeId: p.placeId,
+    name: p.name,
+    address: p.address,
+  });
+
+  type PlaceProblem =
+    | { kind: 'question'; question: string; summary: string; candidates: PlaceEntry[] }
+    | { kind: 'none_found'; question: string; summary: string };
+
+  /**
+   * Every named place in the proposal must be what the user meant (R11, R01).
+   * Generic stops found by a category search are not names and are not checked.
+   */
+  const checkPlaces = async (p: SaveTripArgs): Promise<PlaceProblem | null> => {
+    const named: { ref: string; label: string }[] = [
+      { ref: p.destination.ref, label: p.destination.label },
+      ...p.stops.map((x) => ({ ref: x.ref, label: x.label })),
+      ...(p.origin.ref === 'CURRENT_LOCATION'
+        ? []
+        : [{ ref: p.origin.ref, label: p.origin.label }]),
+    ];
+    for (const n of named) {
+      const place = state.places.find((x) => x.ref === n.ref);
+      if (!place || place.via !== 'geocode' || picked(place)) continue;
+      // The user's own words for this place: the label if they wrote it, else the search.
+      const userWords = mentionedIn(n.label, userText) ? n.label : (place.query ?? n.label);
+      const shown = userWords.slice(0, 60);
+      if (!groundedIn(userWords, userText)) {
+        // A name the model supplied itself: the user confirms it first.
+        return {
+          kind: 'question',
+          question: `Did you mean ${place.name}? I want to be sure before planning the route.`,
+          summary: `Checked “${place.name.slice(0, 60)}”: not named by you, so asking first`,
+          candidates: [place],
+        };
+      }
+      let results = sameSearch(place);
+      if (isKindOnly(userWords) && place.query && !isKindOnly(place.query)) {
+        // "the mall" was narrowed to one specific mall: look at all of them first.
+        results = [...results, ...(await searchUserWords(userWords))];
+      }
+      const check = checkChoice({
+        userWords,
+        chosen: place,
+        results,
+        from: reference(),
+        pickedByUser: false,
+      });
+      if (check.ok) continue;
+      if (check.reason === 'ambiguous') {
+        return {
+          kind: 'question',
+          question: `“${shown}” could be more than one place. Which one do you mean?`,
+          summary: `Checked “${shown}”: several places match, so asking you`,
+          candidates: check.options.slice(0, 5),
+        };
+      }
+      if (check.options.length === 0) {
+        return {
+          kind: 'none_found',
+          question: `I couldn't find “${shown}”. Please check the name, or enter an address.`,
+          summary: `Checked “${shown}”: no place with this name was found`,
+        };
+      }
+      return {
+        kind: 'question',
+        question:
+          `I couldn't find an exact match for “${shown}”. These are the closest places found. ` +
+          'Pick one only if it is what you meant, or type a different place.',
+        summary: `Checked “${shown}”: no exact match, so asking you`,
+        candidates: check.options.slice(0, 3),
+      };
+    }
+    return null;
+  };
+
+  /** One extra search for a vague name the model had narrowed down on its own. */
+  const searchUserWords = async (words: string): Promise<PlaceEntry[]> => {
+    try {
+      const { result } = await runTool(
+        'geocode_place',
+        { query: words.slice(0, 120), near: input.currentLocation ? 'CURRENT_LOCATION' : null },
+        ctx,
+      );
+      const refs = (result as { candidates: { ref: string }[] }).candidates.map((c) => c.ref);
+      return state.places.filter((x) => refs.includes(x.ref));
+    } catch {
+      return [];
+    }
   };
 
   // ---------------------------------------------------------------- loop
@@ -609,7 +736,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         const aboutMatch = /exact match|no match|couldn.?t find|could not find|not found/i.test(
           final.data.message,
         );
-        const named = aboutMatch ? containingMatch() : null;
+        const named = aboutMatch ? sureMatchForRefusal() : null;
         if (named && !matchRedirected && turn < MAX_TURNS) {
           matchRedirected = true;
           const s = step('model_reply');
@@ -621,11 +748,24 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           });
           continue;
         }
-        return await finish(fail('cannot_plan', false, final.data.message));
+        // Giving up after a route was found is not a real refusal (R10): finish the plan.
+        const route = state.routes.at(-1);
+        if (route && !progressRedirected && turn < MAX_TURNS) {
+          progressRedirected = true;
+          const s = step('model_reply');
+          s.status = 'completed';
+          s.summary = 'The route was already found: finishing the plan (corrected automatically)';
+          transcript.messages.push({
+            role: 'user',
+            content: `${BACKEND_PREFIX} You already have ${route.ref} to a verified destination. Do not give up: search for any stops the user asked for, then call save_trip alone. save_trip only proposes the plan; the user confirms it in the app.`,
+          });
+          continue;
+        }
+        return await finish(fail('cannot_plan', false, userFacing(final.data.message)));
       }
       // A single verified match is not ambiguous (FR-07): if the model only asks the
       // user to confirm the one place their own words found, continue with it (once).
-      const single = singleMatch(final.data.candidate_refs);
+      const single = sureSingle(final.data.candidate_refs);
       if (single && !autoContinued && turn < MAX_TURNS) {
         autoContinued = true;
         autoNote = `Only one place matched “${single.query}”, so it was used without asking.`;
@@ -660,10 +800,13 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         return p ? [{ ref: p.ref, placeId: p.placeId, name: p.name, address: p.address }] : [];
       });
       // Internal references never reach the user: "place:2" becomes the place's name.
-      const question = final.data.message.replace(/place:\d{1,3}/g, (ref) => {
-        const p = state.places.find((x) => x.ref === ref);
-        return p ? p.name.slice(0, 80) : 'that place';
-      });
+      const question = userFacing(
+        final.data.message.replace(/place:\d{1,3}/g, (ref) => {
+          const p = state.places.find((x) => x.ref === ref);
+          return p ? p.name.slice(0, 80) : 'that place';
+        }),
+      );
+      state.offeredRefs = candidates.map((c) => c.ref);
       return await finish({ status: 'awaiting_clarification', question, candidates });
     }
     return await finish(fail('turn_limit', true));
@@ -679,4 +822,13 @@ export { PROMPT_VERSION };
 function savedFuelType(saved: AppliedPreference[] | undefined) {
   const v = saved?.find((p) => p.key === 'preferred_fuel_type')?.value;
   return v === 'regular' || v === 'premium' || v === 'diesel' || v === 'electric' ? v : null;
+}
+
+/** Model text for the user never shows internal tool names or references (R10). */
+export function userFacing(message: string): string {
+  const internal =
+    /\b(save_trip|geocode_place|search_nearby_places|compute_route|estimate_stop_duration|CURRENT_LOCATION|route:\d+|place:\d+)\b/;
+  return internal.test(message)
+    ? 'I could not finish this plan. You can try again, or plan the trip yourself with the places found so far.'
+    : message;
 }

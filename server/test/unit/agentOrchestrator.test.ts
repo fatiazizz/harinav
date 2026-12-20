@@ -756,6 +756,8 @@ describe('agent tools: stops along the route', () => {
         expect(r.candidates[1]!.km_off_route).toBeGreaterThan(5);
         return final({ kind: 'cannot_plan', message: 'done', candidate_refs: [] });
       },
+      // A route exists, so giving up is nudged once (R10); the second refusal stands.
+      final({ kind: 'cannot_plan', message: 'done', candidate_refs: [] }),
     ]);
     await run(model, { maps });
   });
@@ -794,6 +796,8 @@ describe('agent tools: a wider pool along the route', () => {
         expect(r.note).toMatch(/more than 1.5 km/);
         return final({ kind: 'cannot_plan', message: 'done', candidate_refs: [] });
       },
+      // A route exists, so giving up is nudged once (R10); the second refusal stands.
+      final({ kind: 'cannot_plan', message: 'done', candidate_refs: [] }),
     ]);
     await run(model, { maps, state });
     expect(asked).toEqual([20]);
@@ -852,6 +856,8 @@ describe('agent orchestrator: no guessed references', () => {
         expect(toolResult(msgs, grocery.id)).toHaveProperty('candidates');
         return final({ kind: 'cannot_plan', message: 'stop', candidate_refs: [] });
       },
+      // A route exists, so giving up is nudged once (R10); the second refusal stands.
+      final({ kind: 'cannot_plan', message: 'stop', candidate_refs: [] }),
     ]);
     const state = emptyState();
     await run(model, { maps, state });
@@ -861,6 +867,7 @@ describe('agent orchestrator: no guessed references', () => {
       ['geocode_place', 'ok'],
       ['compute_route', 'ok'],
       ['search_nearby_places', 'ok'],
+      ['model_reply', 'ok'],
     ]);
   });
 });

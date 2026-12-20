@@ -26,6 +26,28 @@ const P = (
 });
 
 const CATALOGUE: { match: RegExp; places: PlaceCandidate[] }[] = [
+  // CP7 review R11: a made-up name for which the provider returns one unrelated place.
+  {
+    match: /zorvex/i,
+    places: [
+      P('torbayroad', 'Torbay Road Mall', '141 Torbay Rd, St. John’s, NL', 47.5866, -52.7101, [
+        'shopping_mall',
+      ]),
+    ],
+  },
+  {
+    match: /torbay beach/i,
+    places: [P('torbaybeach', 'Torbay Beach', 'Torbay, NL', 47.6596, -52.7322, ['scenic_spot'])],
+  },
+  // R03: a kind of stop with no category of its own (made-up business name).
+  {
+    match: /ice cream/i,
+    places: [
+      P('icecream1', 'Harbour Scoops Ice Cream', 'Kenmount Rd, St. John’s, NL', 47.5595, -52.748, [
+        'ice_cream_shop',
+      ]),
+    ],
+  },
   {
     match: /avalon/i,
     places: [

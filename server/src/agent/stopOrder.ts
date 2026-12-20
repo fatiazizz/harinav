@@ -59,8 +59,25 @@ export function repairStopOrder(
   const stops = proposal.stops.map((s, i) => {
     const c = choice[i]!;
     if (c.ref === s.ref) return s;
-    changed.push({ index: i, from: picked[i]!.name, to: c.name });
+    changed.push({ index: i, ...describePair(picked[i]!, c) });
     return { ...s, ref: c.ref };
   });
   return { stops, changed };
+}
+
+/**
+ * Names for a substitution note. Two different places can share a name (two
+ * "FLO Charging Station"s), so the street part of the address is added then (R06).
+ * Operational text only: it lives in the plan, never in history.
+ */
+export function describePair(from: PlaceEntry, to: PlaceEntry): { from: string; to: string } {
+  if (from.name.trim().toLowerCase() !== to.name.trim().toLowerCase()) {
+    return { from: from.name, to: to.name };
+  }
+  const street = (p: PlaceEntry) => p.address.split(',')[0]!.trim();
+  const a = street(from);
+  const b = street(to);
+  return a && b && a !== b
+    ? { from: `${from.name} on ${a}`, to: `${to.name} on ${b}` }
+    : { from: `the first ${from.name} found`, to: `another ${to.name} further along the route` };
 }

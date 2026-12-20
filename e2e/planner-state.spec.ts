@@ -380,6 +380,6 @@ test('the AI plan says which saved preferences it used, in plain words (FR-28, m
   );
   await planWithAi(page);
   await expect(page.getByText(/^Preferences used:/)).toHaveText(
-    'Preferences used: Tolls allowed (your request, instead of your saved setting, for this trip only); Avoiding highways (saved preference)',
+    'Preferences used: Tolls allowed — your request for this trip; your saved setting “Avoiding tolls” is unchanged; Avoiding highways (saved preference)',
   );
 });

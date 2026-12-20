@@ -3,6 +3,7 @@ import { finalisePlan, type AgentTripPlan, type AppliedPreference } from '../../
 import { PROMPT_VERSION, runPlanning, type RunInput } from '../../agent/orchestrator.js';
 import type { SaveTripArgs } from '../../agent/schemas.js';
 import { emptyState } from '../../agent/tools.js';
+import { groundedIn, matchStrength } from '../../agent/placeMatch.js';
 import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
 import { wallClockAt } from '../../domain/timeZone.js';
 import { getMapsProvider, mapsAllowanceLeft } from '../../integrations/maps/index.js';
@@ -426,7 +427,18 @@ function fallbackPrefill(row: AgentWorkflowRow) {
   // No proposal yet: keep the destination if exactly one named place was found for it.
   const named = places.filter((p) => p.via === 'geocode');
   const queries = [...new Set(named.map((p) => p.query))];
-  const only = queries.length === 1 && named.length === 1 ? named[0]! : null;
+  const single = queries.length === 1 && named.length === 1 ? named[0]! : null;
+  // Only a sure match travels: never a different place under the user's words (R11).
+  const only =
+    single &&
+    !single.chosenByUser &&
+    single.query &&
+    matchStrength(single.query, single) === 'strong' &&
+    groundedIn(single.query, userText(row))
+      ? single
+      : single?.chosenByUser
+        ? single
+        : null;
   return {
     origin: null,
     destination: only

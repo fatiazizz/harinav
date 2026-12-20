@@ -372,6 +372,33 @@ function Steps({ workflow }: { workflow: WorkflowView }) {
 }
 
 /** Plain words for an applied preference, e.g. "Avoiding tolls", "Stops of 20 min". */
+const FUEL_NAMES: Record<string, string> = {
+  regular: 'regular gasoline',
+  premium: 'premium gasoline',
+  diesel: 'diesel',
+  electric: 'electric',
+  gasoline: 'gasoline',
+};
+
+const UNUSED_REASONS: Record<string, string> = {
+  no_fuel_stop: 'this trip has no fuel or charging stop',
+  no_stops: 'this trip has no stops',
+  your_times: 'you gave a time for every stop',
+};
+
+/** One applied preference, saying plainly where it came from (R05). */
+export function describeApplied(p: {
+  key: string;
+  value: unknown;
+  source: 'request' | 'saved';
+  overrides?: unknown;
+}): string {
+  const what = describePreference(p.key, p.value);
+  if (p.source === 'saved') return `${what} (saved preference)`;
+  if (p.overrides === undefined) return `${what} (your request)`;
+  return `${what} — your request for this trip; your saved setting “${describePreference(p.key, p.overrides)}” is unchanged`;
+}
+
 function describePreference(key: string, value: unknown): string {
   switch (key) {
     case 'avoid_tolls':
@@ -381,7 +408,7 @@ function describePreference(key: string, value: unknown): string {
     case 'preferred_stop_duration_minutes':
       return `Stops of ${String(value)} min where you gave no time`;
     case 'preferred_fuel_type':
-      return `Fuel type: ${String(value)}`;
+      return `Fuel type: ${FUEL_NAMES[String(value)] ?? String(value)}`;
     default:
       return key;
   }
@@ -408,6 +435,7 @@ function AgentDetails({
   onAdjust: (body: object) => void;
 }) {
   const { feasibility: f, assumptions, appliedPreferences, notes, deadline } = plan.agent;
+  const unused = plan.agent.unusedPreferences ?? [];
   return (
     <div className="agent-details">
       {deadline && deadline.kind !== 'clock' && (
@@ -460,12 +488,14 @@ function AgentDetails({
       )}
       {appliedPreferences.length > 0 && (
         <p className="small">
-          Preferences used:{' '}
-          {appliedPreferences
-            .map(
-              (p) =>
-                `${describePreference(p.key, p.value)} (${p.source === 'request' ? 'your request' : 'saved preference'}${p.overrides !== undefined ? ', instead of your saved setting, for this trip only' : ''})`,
-            )
+          Preferences used: {appliedPreferences.map(describeApplied).join('; ')}
+        </p>
+      )}
+      {unused.length > 0 && (
+        <p className="small muted" data-testid="prefs-unused">
+          Saved but not used for this trip:{' '}
+          {unused
+            .map((u) => `${describePreference(u.key, u.value)} (${UNUSED_REASONS[u.reason] ?? ''})`)
             .join('; ')}
         </p>
       )}

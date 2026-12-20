@@ -66,15 +66,38 @@ describe('preference resolver (FR-26 to FR-28)', () => {
     expect(resolvePreferences(P({ stops: [stop('gas_station')] }), fuel).applied).toEqual(fuel);
   });
 
-  it('notes when the request asked for a different kind of fuel stop', () => {
+  it('an explicit request for a different fuel is shown as an override, not as the saved value (R05)', () => {
     const ev = resolvePreferences(P({ stops: [stop('gas_station')] }), [
       saved('preferred_fuel_type', 'electric'),
     ]);
-    expect(ev.notes[0]).toMatch(/electric.*gas station/);
+    expect(ev.applied).toEqual([
+      { key: 'preferred_fuel_type', value: 'gasoline', source: 'request', overrides: 'electric' },
+    ]);
     const gas = resolvePreferences(P({ stops: [stop('ev_charging')] }), [
       saved('preferred_fuel_type', 'regular'),
     ]);
-    expect(gas.notes[0]).toMatch(/regular.*charging stop/);
+    expect(gas.applied).toEqual([
+      { key: 'preferred_fuel_type', value: 'electric', source: 'request', overrides: 'regular' },
+    ]);
+  });
+
+  it('a matching fuel stop applies the saved value', () => {
+    const r = resolvePreferences(P({ stops: [stop('ev_charging')] }), [
+      saved('preferred_fuel_type', 'electric'),
+    ]);
+    expect(r.applied).toEqual([{ key: 'preferred_fuel_type', value: 'electric', source: 'saved' }]);
+  });
+
+  it('lists saved preferences that were not used, with the reason (R05)', () => {
+    const r = resolvePreferences(P({ stops: [{ ...stop('coffee'), user_minutes: 7 }] }), [
+      saved('preferred_fuel_type', 'electric'),
+      saved('preferred_stop_duration_minutes', 20),
+    ]);
+    expect(r.applied).toEqual([]);
+    expect(r.unused).toEqual([
+      { key: 'preferred_fuel_type', value: 'electric', reason: 'no_fuel_stop' },
+      { key: 'preferred_stop_duration_minutes', value: 20, reason: 'your_times' },
+    ]);
   });
 });
 

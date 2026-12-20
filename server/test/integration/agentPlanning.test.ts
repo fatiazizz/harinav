@@ -171,7 +171,7 @@ describe('POST /api/trips/plan → GET /api/workflows/:id → POST /api/trips', 
     expect(count('llm_call')).toBe(4);
     expect(count('tool_call')).toBe(4);
     expect(count('workflow_outcome')).toBe(1);
-    expect(rows.every((r) => r.prompt_version === 'trip-planner@4')).toBe(true);
+    expect(rows.every((r) => r.prompt_version === 'trip-planner@5')).toBe(true);
     expect(JSON.stringify(rows)).not.toMatch(/Avalon|gas station|coffee shop/);
   });
 
@@ -613,10 +613,10 @@ describe('failure recovery (CP4 review §3)', () => {
       avoid_highways: null,
     });
     useModel([
-      tools(call('geocode_place', { query: 'the mall', near: 'CURRENT_LOCATION' }), guess),
+      tools(call('geocode_place', { query: 'Avalon Mall', near: 'CURRENT_LOCATION' }), guess),
       tools(call('save_trip', proposal())),
     ]);
-    const id = await plan(cookie, 'Take me to the mall');
+    const id = await plan(cookie, 'Take me to Avalon Mall');
     const wf = (await getWf(cookie, id)).body.workflow;
     expect(wf.status).toBe('awaiting_confirmation');
     expect(wf.steps[1]).toMatchObject({ status: 'failed', error: 'unknown_ref', recovered: true });

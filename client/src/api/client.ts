@@ -198,6 +198,12 @@ export interface AgentTripPlan extends TripPlan {
       source: 'request' | 'saved';
       overrides?: boolean | number | string;
     }[];
+    /** Saved preferences that did not shape this trip, and why (R05). */
+    unusedPreferences?: {
+      key: string;
+      value: boolean | number | string;
+      reason: 'no_fuel_stop' | 'no_stops' | 'your_times';
+    }[];
     notes: string[];
   };
 }
