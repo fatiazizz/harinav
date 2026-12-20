@@ -4,6 +4,8 @@ import { PROMPT_VERSION, runPlanning, type RunInput } from '../../agent/orchestr
 import type { SaveTripArgs } from '../../agent/schemas.js';
 import { emptyState } from '../../agent/tools.js';
 import { groundedIn, matchStrength } from '../../agent/placeMatch.js';
+import { findAliases, type AliasPlace } from '../../agent/savedPlaceAliases.js';
+import { listSavedPlaces } from '../places/savedPlaceRepository.js';
 import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
 import { wallClockAt } from '../../domain/timeZone.js';
 import { getMapsProvider, mapsAllowanceLeft } from '../../integrations/maps/index.js';
@@ -57,6 +59,16 @@ export async function settled(id: string): Promise<void> {
  */
 function loadSavedPreferences(session: CurrentSession): Promise<AppliedPreference[]> {
   return preferencesForPlanning(session.userId);
+}
+
+/** The user's saved places (registered users only; guests have none). */
+async function savedPlacesFor(session: CurrentSession): Promise<AliasPlace[]> {
+  if (!session.userId) return [];
+  return (await listSavedPlaces(session.userId)).map((p) => ({
+    kind: p.kind,
+    label: p.label,
+    placeId: p.placeId,
+  }));
 }
 
 /** Fails early, before anything is stored, if the AI or maps are not configured. */
@@ -134,6 +146,10 @@ async function execute(
     model,
     maps,
     savedPreferences: await loadSavedPreferences(session),
+    // Explicit saved places, only when the request names one (E03). Separate from memory.
+    ...(mode.kind === 'initial'
+      ? { savedPlaces: findAliases(mode.text, await savedPlacesFor(session)) }
+      : {}),
     onProgress: async (s) => {
       await saveAgentProgress(row.id, snapshot(), s.steps.at(-1)?.tool ?? null);
     },

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { estimateStopDuration, STOP_CATEGORIES } from '../../domain/stopDurations.js';
 import { computeTotals } from '../../domain/tripTotals.js';
+import { resolveTime } from '../../domain/deadline.js';
+import { checkFeasibility, type Feasibility } from '../../domain/feasibility.js';
+import { AppError } from '../../lib/errors.js';
 import { ProviderError, toAppError } from '../../integrations/maps/providerErrors.js';
 import type { MapsProvider, Waypoint } from '../../integrations/maps/types.js';
 import type { PlanPoint, TripPlan } from './planTypes.js';
@@ -48,6 +51,32 @@ export const ManualPlanRequest = z.strictObject({
     .default([]),
   avoidTolls: z.boolean().default(false),
   avoidHighways: z.boolean().default(false),
+  /** R02: the same deadline kinds as the AI planner (DEC-45), checked the same way. */
+  deadline: z
+    .discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('clock'),
+        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+        day: z.enum(['today', 'tomorrow']),
+      }),
+      z.strictObject({ kind: z.literal('relative'), minutes: z.number().int().min(1).max(1440) }),
+      z.strictObject({ kind: z.literal('duration'), minutes: z.number().int().min(1).max(1440) }),
+    ])
+    .nullable()
+    .default(null),
+  /** The user's IANA time zone, needed to read a clock deadline. */
+  timeZone: z
+    .string()
+    .max(64)
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Unknown time zone')
+    .default('UTC'),
 });
 export type ManualPlanRequest = z.infer<typeof ManualPlanRequest>;
 
@@ -141,6 +170,30 @@ export async function buildManualPlan(
     distanceMeters: l.distanceMeters,
     durationSeconds: l.durationSeconds,
   }));
+  const totals = computeTotals({
+    legs,
+    stopMinutes: stops.map((s) => s.minutes),
+    departureTime: now,
+  });
+  // Deadline check: the same deterministic rules as the AI planner (FR-22, DEC-45).
+  let feasibility: Feasibility = { status: 'no_deadline' };
+  if (req.deadline) {
+    const at = resolveTime(req.deadline, now, req.timeZone, now);
+    if (!at.ok) {
+      throw new AppError(
+        422,
+        'invalid_deadline',
+        at.reason === 'in_the_past'
+          ? 'That arrival time has already passed today. Choose a later time or tomorrow.'
+          : 'The arrival time could not be understood.',
+      );
+    }
+    feasibility = checkFeasibility({
+      eta: new Date(totals.eta),
+      deadline: at.at,
+      stops: stops.map((s) => ({ label: s.label, minutes: s.minutes, source: s.source })),
+    });
+  }
   return {
     version: 1,
     source: 'manual',
@@ -149,7 +202,9 @@ export async function buildManualPlan(
     encodedPolyline: route.encodedPolyline,
     trafficAware: route.trafficAware,
     options: { avoidTolls: req.avoidTolls, avoidHighways: req.avoidHighways },
-    totals: computeTotals({ legs, stopMinutes: stops.map((s) => s.minutes), departureTime: now }),
+    totals,
     computedAt: now.toISOString(),
+    deadline: req.deadline,
+    feasibility,
   };
 }

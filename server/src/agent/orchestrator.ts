@@ -14,7 +14,9 @@ import {
   type SaveTripArgs,
   type ToolName,
 } from './schemas.js';
+import { type AliasPlace, type AliasResult } from './savedPlaceAliases.js';
 import {
+  registerPlace,
   runTool,
   ToolUsageError,
   type AgentState,
@@ -62,6 +64,8 @@ export interface RunInput {
   model: ModelAdapter;
   maps: MapsProvider;
   savedPreferences?: AppliedPreference[];
+  /** Saved places the request names explicitly (E03), found by fixed backend rules. */
+  savedPlaces?: AliasResult;
   budget?: PlanningBudget;
   now?: () => Date;
   onProgress?: (state: AgentState & { transcript: Transcript }) => Promise<void>;
@@ -167,7 +171,53 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   };
 
   // ---------------------------------------------------------------- context
+  let savedQuestion: { question: string; candidates: PlaceEntry[] } | null = null;
   if (input.mode.kind === 'initial') {
+    const aliases = input.savedPlaces;
+    const savedRefs: { ref: string; label: string }[] = [];
+    // A saved place gets a ref like any verified place; the model sees only its label.
+    const registerSaved = async (p: AliasPlace) => {
+      try {
+        const location = await input.maps.placeArea(
+          { placeId: p.placeId },
+          { timeoutMs: budget.providerTimeoutMs() },
+        );
+        return registerPlace(state, {
+          placeId: p.placeId,
+          name: p.label,
+          address: '',
+          location,
+          types: [],
+          via: 'saved',
+          chosenByUser: true,
+        });
+      } catch {
+        return null;
+      }
+    };
+    for (const p of aliases?.named ?? []) {
+      const entry = await registerSaved(p);
+      if (entry) savedRefs.push({ ref: entry.ref, label: p.label });
+    }
+    if (aliases?.ambiguous) {
+      const entries = (await Promise.all(aliases.ambiguous.map(registerSaved))).filter(
+        (e): e is PlaceEntry => e !== null,
+      );
+      if (entries.length > 1) {
+        savedQuestion = {
+          question: 'Which of your saved places do you mean?',
+          candidates: entries,
+        };
+      }
+    } else if (aliases && aliases.missing.length > 0) {
+      const what = aliases.missing.map((k) => (k === 'home' ? 'Home' : 'Work')).join(' or ');
+      savedQuestion = {
+        question:
+          `You have not saved a ${what} place, so I don't know where that is. ` +
+          'Please type the address or place name.',
+        candidates: [],
+      };
+    }
     transcript.messages = [
       { role: 'system', content: SYSTEM_PROMPT },
       {
@@ -178,6 +228,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           localTime: localTimeString(now(), input.timeZone),
           clarifications: [],
           savedFuelType: savedFuelType(input.savedPreferences),
+          savedPlaces: savedRefs,
         }),
       },
     ];
@@ -651,6 +702,27 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   };
 
   // ---------------------------------------------------------------- loop
+  if (savedQuestion) {
+    // Decided by the backend before any model call (E03).
+    const s = step('saved_places');
+    s.status = 'completed';
+    s.summary = 'Checked your saved places: one more detail needed';
+    state.offeredRefs = savedQuestion.candidates.map((c) => c.ref);
+    // The question is part of the conversation, so the model reads the answer in context.
+    transcript.messages.push({
+      role: 'assistant',
+      content: JSON.stringify({
+        kind: 'clarification',
+        message: savedQuestion.question,
+        candidate_refs: state.offeredRefs,
+      }),
+    });
+    return await finish({
+      status: 'awaiting_clarification',
+      question: savedQuestion.question,
+      candidates: savedQuestion.candidates.map(candidateView),
+    });
+  }
   try {
     // A retry first finishes the calls that were interrupted.
     if (transcript.pending.length > 0) {

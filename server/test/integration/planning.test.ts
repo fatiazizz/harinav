@@ -232,7 +232,9 @@ describe('POST /api/trips (confirm) and GET /api/trips', () => {
       displayName: 'Signal Hill',
       placeId: 'ChIJdestination01',
     });
-    expect(trip.plan.totals.distanceMeters).toBe(6000);
+    // Saved for later from "my current location": no route and no position are kept (R09);
+    // the route is calculated from wherever the user starts.
+    expect(trip).toMatchObject({ savedPlan: true, plan: null });
 
     // Confirming again returns the same trip, no duplicate (idempotent).
     const second = await confirm();
@@ -240,12 +242,12 @@ describe('POST /api/trips (confirm) and GET /api/trips', () => {
     expect(second.body.trip.id).toBe(trip.id);
     expect((await pool.query('SELECT count(*)::int n FROM trips')).rows[0].n).toBe(1);
 
-    // Only the GPS origin has coordinates in trip_stops.
+    // A saved plan keeps no coordinates at all.
     const coords = await pool.query(
       'SELECT stop_type FROM trip_stops WHERE latitude IS NOT NULL AND trip_id = $1',
       [trip.id],
     );
-    expect(coords.rows).toEqual([{ stop_type: 'origin' }]);
+    expect(coords.rows).toEqual([]);
 
     // Reloading in the same session keeps the trip (FR-01).
     const list = await request(app).get('/api/trips').set('Cookie', cookie);

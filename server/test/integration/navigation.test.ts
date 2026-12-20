@@ -81,6 +81,16 @@ afterAll(async () => {
 
 class Browser {
   cookies = new Map<string, string>();
+  /** Starting a saved plan navigates a copy (R09): later calls follow the copy. */
+  private navigated = new Map<string, string>();
+  /** The id of the trip being navigated for a saved plan (for direct database checks). */
+  active(id: string) {
+    return this.navigated.get(id) ?? id;
+  }
+  private follow(path: string) {
+    for (const [saved, copy] of this.navigated) path = path.replace(saved, copy);
+    return path;
+  }
   private header() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
   }
@@ -95,10 +105,13 @@ class Browser {
     return res;
   }
   async get(path: string) {
-    return this.keep(await request(app).get(path).set('Cookie', this.header()));
+    return this.keep(await request(app).get(this.follow(path)).set('Cookie', this.header()));
   }
   async send(method: 'post', path: string, body?: object) {
-    const r = request(app)[method](path).set('Cookie', this.header()).set('Origin', ORIGIN);
+    const r = request(app)
+      [method](this.follow(path))
+      .set('Cookie', this.header())
+      .set('Origin', ORIGIN);
     return this.keep(await (body ? r.send(body) : r));
   }
   /** A confirmed manual trip: start → gas (10 min) → Avalon Mall. */
@@ -114,8 +127,13 @@ class Browser {
     expect(saved.status).toBe(201);
     return saved.body.trip.id as string;
   }
-  start(id: string, at = START, accuracyM = 10) {
-    return this.send('post', `/api/trips/${id}/start`, { location: { ...at, accuracyM } });
+  async start(id: string, at = START, accuracyM = 10) {
+    const res = await this.send('post', `/api/trips/${id}/start`, {
+      location: { ...at, accuracyM },
+    });
+    const copy = res.body.navigation?.tripId as string | undefined;
+    if (copy && copy !== id) this.navigated.set(id, copy);
+    return res;
   }
   async move(id: string, at: typeof START, accuracyM = 10) {
     const res = await this.send('post', `/api/trips/${id}/location`, { ...at, accuracyM });
@@ -287,7 +305,7 @@ describe('location updates (DEC-30)', () => {
     expect(nav.notice).toBe('inaccurate');
     expect(nav.accuracyM).toBe(250);
     expect(nav.offRoute.count).toBe(0);
-    expect(await samples(id)).toBe(1);
+    expect(await samples(b.active(id))).toBe(1);
     tick(2);
     await b.move(id, between(START, GAS, 0.21));
     tick(1);
@@ -297,7 +315,7 @@ describe('location updates (DEC-30)', () => {
       tick(15);
       await b.move(id, between(START, GAS, 0.3 + i * 0.1));
     }
-    expect(await samples(id)).toBe(3);
+    expect(await samples(b.active(id))).toBe(3);
   });
 });
 
@@ -391,14 +409,16 @@ describe('after a refresh, and at the end (FR-13, FR-16, DEC-44)', () => {
     expect(done.body).toMatchObject({ kept: true, trip: { status: 'completed' } });
     const row = await pool.query(
       `SELECT measured_distance_m, distance_quality, route_data FROM trips WHERE id = $1`,
-      [id],
+      [b.active(id)],
     );
     // Three quarters of ~2.5 km measured from the user's own updates.
     expect(row.rows[0].measured_distance_m).toBeGreaterThan(1500);
     expect(row.rows[0].distance_quality).toBe('approximate');
     expect(row.rows[0].route_data).toBeNull();
-    expect(await samples(id)).toBe(0);
-    const state = await pool.query('SELECT 1 FROM active_trip_state WHERE trip_id = $1', [id]);
+    expect(await samples(b.active(id))).toBe(0);
+    const state = await pool.query('SELECT 1 FROM active_trip_state WHERE trip_id = $1', [
+      b.active(id),
+    ]);
     expect(state.rowCount).toBe(0);
     expect((await b.get(`/api/trips/${id}/navigation`)).status).toBe(409);
   });
@@ -410,7 +430,7 @@ describe('after a refresh, and at the end (FR-13, FR-16, DEC-44)', () => {
     const res = await b.send('post', `/api/trips/${id}/cancel`);
     expect(res.body.kept).toBe(false);
     expect((await b.get(`/api/trips/${id}`)).status).toBe(404);
-    expect(await samples(id)).toBe(0);
+    expect(await samples(b.active(id))).toBe(0);
   });
 });
 
@@ -429,16 +449,24 @@ describe('deadlines after departure (DEC-45, FR-22)', () => {
       location: START,
     });
     await settled(res.body.workflowId);
-    const saved = await b.send('post', '/api/trips', { workflowId: res.body.workflowId });
-    expect(saved.status).toBe(201);
-    return saved.body.trip.id as string;
+    return res.body.workflowId as string;
+  }
+  /** "Start navigation" straight from the plan, without saving it (R09). */
+  async function navigate(b: Browser, workflowId: string) {
+    const res = await b.send('post', '/api/trips/navigate', {
+      workflowId,
+      location: { ...START, accuracyM: 10 },
+    });
+    expect(res.status).toBe(201);
+    return res.body.navigation;
   }
 
   it('a relative window is fixed to the actual departure and does not move afterwards', async () => {
     const b = new Browser();
-    const id = await aiTrip(b, { kind: 'relative', minutes: 40, time: null, day: null });
+    const wf = await aiTrip(b, { kind: 'relative', minutes: 40, time: null, day: null });
     tick(600); // leaves ten minutes after planning
-    const nav = (await b.start(id)).body.navigation;
+    const nav = await navigate(b, wf);
+    const id = nav.tripId as string;
     const expected = new Date(clock + 40 * 60_000).toISOString();
     expect(nav.deadline).toMatchObject({ kind: 'relative', at: expected, status: 'on_time' });
     for (let i = 0; i < 3; i++) {
@@ -453,9 +481,9 @@ describe('deadlines after departure (DEC-45, FR-22)', () => {
   it('a clock deadline stays at the time the user said', async () => {
     const b = new Browser();
     // 15:00 UTC is 11:30 in St. John's; "by 12:30" is 16:00 UTC.
-    const id = await aiTrip(b, { kind: 'clock', minutes: null, time: '12:30', day: 'today' });
+    const wf = await aiTrip(b, { kind: 'clock', minutes: null, time: '12:30', day: 'today' });
     tick(600);
-    const nav = (await b.start(id)).body.navigation;
+    const nav = await navigate(b, wf);
     expect(nav.deadline).toMatchObject({ kind: 'clock', at: '2026-12-21T16:00:00.000Z' });
   });
 });

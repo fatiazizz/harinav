@@ -69,6 +69,20 @@ class Browser {
     expect(saved.status).toBe(201);
     return saved.body.trip.id as string;
   }
+  /** Plans the same trip and starts navigation without saving it (R09); the active trip's id. */
+  async navigate(label = 'signal hill'): Promise<string> {
+    const plan = await this.send('post', '/api/trips/plan/manual', {
+      origin: { kind: 'current_location', lat: 47.5615, lng: -52.7126 },
+      destination: { placeId: 'ChIJdestination01', label, displayName: 'Signal Hill' },
+      stops: [{ placeId: 'ChIJcoffee000001', label: 'coffee', category: 'coffee' }],
+    });
+    const nav = await this.send('post', '/api/trips/navigate', {
+      workflowId: plan.body.workflowId,
+      ...START,
+    });
+    expect(nav.status).toBe(201);
+    return nav.body.navigation.tripId as string;
+  }
 }
 
 const tripCount = async () =>
@@ -217,8 +231,7 @@ describe('trip history (FR-14, FR-15, DEC-32, DEC-33)', () => {
   it('history OFF: an ended trip is deleted; history ON: kept, without route data or coordinates', async () => {
     const off = new Browser();
     await off.register('off@example.com');
-    const t1 = await off.trip();
-    await off.send('post', `/api/trips/${t1}/start`, START);
+    const t1 = await off.navigate();
     const done = await off.send('post', `/api/trips/${t1}/complete`);
     expect(done.body).toMatchObject({ kept: false, trip: { status: 'completed', plan: null } });
     expect((await off.get(`/api/trips/${t1}`)).status).toBe(404);
@@ -286,9 +299,9 @@ describe('trip lifecycle (FR-13)', () => {
   it('allows only planned → active → completed and planned/active → cancelled', async () => {
     const b = new Browser();
     await b.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
-    const id = await b.trip();
-    expect((await b.send('post', `/api/trips/${id}/complete`)).status).toBe(409);
-    expect((await b.send('post', `/api/trips/${id}/start`, START)).body.navigation.tripId).toBe(id);
+    const saved = await b.trip();
+    expect((await b.send('post', `/api/trips/${saved}/complete`)).status).toBe(409);
+    const id = await b.navigate();
     expect((await b.get(`/api/trips/${id}`)).body.trip.status).toBe('active');
     expect((await b.send('post', `/api/trips/${id}/start`, START)).status).toBe(409);
     expect((await b.send('post', `/api/trips/${id}/complete`)).body.trip.status).toBe('completed');
@@ -301,13 +314,14 @@ describe('trip lifecycle (FR-13)', () => {
   it('allows at most one active trip per owner', async () => {
     const b = new Browser();
     await b.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
-    const t1 = await b.trip('one');
+    await b.navigate('one');
     const t2 = await b.trip('two');
-    await b.send('post', `/api/trips/${t1}/start`, START);
+    const before = await tripCount();
     const second = await b.send('post', `/api/trips/${t2}/start`, START);
     expect(second.status).toBe(409);
     expect(second.body.error.code).toBe('active_trip_exists');
     expect((await b.get(`/api/trips/${t2}`)).body.trip.status).toBe('planned');
+    expect(await tripCount()).toBe(before); // the copy that could not start is gone
   });
 });
 
@@ -377,11 +391,11 @@ describe('guest trips after sign-in: explicit consent (FR-03, DEC-18)', () => {
   it('when both sides have an active trip, the user chooses which stays active', async () => {
     const acct = new Browser();
     await acct.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
-    const accountTrip = await acct.trip('account trip');
-    await acct.send('post', `/api/trips/${accountTrip}/start`, START);
+    const accountTrip = await acct.navigate('account trip');
 
-    const { b, ids } = await guestWithTrips(1);
-    await b.send('post', `/api/trips/${ids[0]}/start`, START);
+    const b = new Browser();
+    await b.get('/api/session');
+    const ids = [await b.navigate('guest trip 1')];
     await b.login('ana@example.com');
     const conflict = await b.send('post', '/api/account/guest-trips/migrate', { tripIds: ids });
     expect(conflict.status).toBe(409);
@@ -434,6 +448,8 @@ describe('hourly retention clean-up (NFR-02)', () => {
     expect(counts).toEqual({
       expiredSessions: 1,
       endedUnkeptTrips: 0,
+      unstartedNavigations: 0,
+      expiredRoutePreviews: 0,
       oldLocationSamples: 1,
       oldEvaluationEvents: 1,
     });

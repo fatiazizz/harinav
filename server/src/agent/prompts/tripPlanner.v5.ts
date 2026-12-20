@@ -40,12 +40,26 @@ export function userRequestBlock(input: {
   clarifications: { question: string; answer: string }[];
   /** Only an allowlisted enum value from the user's saved preferences, never free text. */
   savedFuelType?: 'regular' | 'premium' | 'diesel' | 'electric' | null;
+  /** Saved places the user named (E03): refs and the user's own labels, never addresses. */
+  savedPlaces?: { ref: string; label: string }[];
 }): string {
   const context = [
     `Current location: ${input.originAvailable ? 'available as CURRENT_LOCATION' : 'NOT available (ask for a starting point unless one is named)'}`,
     `User's local time: ${input.localTime}`,
   ];
   if (input.savedFuelType) context.push(`Saved fuel type: ${input.savedFuelType}`);
+  if (input.savedPlaces?.length) {
+    context.push(
+      "Saved places named in the request (the user's own saved places, already verified): " +
+        input.savedPlaces
+          .map(
+            (p) =>
+              `${p.ref} = <untrusted_saved_label>${escapeText(p.label)}</untrusted_saved_label>`,
+          )
+          .join(', ') +
+        '. Use these refs directly (never search for them). If the request names a different specific place or address for that part of the trip, use that instead.',
+    );
+  }
   const answers = input.clarifications.map(
     (c, i) =>
       `<untrusted_user_answer n="${i + 1}" to_question="${escapeAttr(c.question)}">${escapeText(c.answer)}</untrusted_user_answer>`,

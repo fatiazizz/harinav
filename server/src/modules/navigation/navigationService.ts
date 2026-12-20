@@ -20,6 +20,8 @@ import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import type { CurrentSession } from '../../middleware/session.js';
 import type { TripPlan } from '../planning/planTypes.js';
+import { computeTotals } from '../../domain/tripTotals.js';
+import { ownerColumns } from '../trips/tripRepository.js';
 
 /**
  * Live navigation (CP7, FR-12, FR-16, DEC-30, DEC-45). The planned trip stays as
@@ -92,7 +94,14 @@ interface StopRow {
 }
 
 interface Loaded {
-  trip: { id: string; status: string; started_at: Date | null; route_data: RouteData | null };
+  trip: {
+    id: string;
+    status: string;
+    started_at: Date | null;
+    route_data: RouteData | null;
+    saved_plan: boolean;
+    constraints: { avoidTolls?: boolean; avoidHighways?: boolean };
+  };
   stops: StopRow[];
 }
 
@@ -103,7 +112,7 @@ async function load(
   lock: boolean,
 ): Promise<Loaded> {
   const { rows } = await client.query<Loaded['trip']>(
-    `SELECT t.id, t.status, t.started_at, t.route_data FROM trips t
+    `SELECT t.id, t.status, t.started_at, t.route_data, t.saved_plan, t.constraints FROM trips t
       WHERE t.id = $3 AND ${OWNED_BY} ${lock ? 'FOR UPDATE' : ''}`,
     [session.id, session.userId, tripId],
   );
@@ -372,12 +381,30 @@ export async function startNavigation(
       `A ${loaded.trip.status} trip cannot be started.`,
     );
   }
-  const plan = loaded.trip.route_data;
-  if (!plan) throw new AppError(409, 'invalid_transition', 'This trip has no route to follow.');
+  // A saved plan stays reusable (R09): navigation runs on a fresh, unsaved copy.
+  if (loaded.trip.saved_plan) {
+    const copyId = await copyForNavigation(session, tripId);
+    try {
+      return await startNavigation(session, copyId, fix, now);
+    } catch (err) {
+      await pool
+        .query(`DELETE FROM trips WHERE id = $1 AND status = 'planned'`, [copyId])
+        .catch(() => undefined);
+      throw err;
+    }
+  }
   const from = { lat: fix.lat, lng: fix.lng };
+  let plan = loaded.trip.route_data;
   let route: StoredRoute;
+  let freshPlan: RouteData | null = null;
   try {
-    route = await routeFrom(from, plan, loaded.stops, navStops(plan, loaded.stops));
+    if (plan) {
+      route = await routeFrom(from, plan, loaded.stops, navStops(plan, loaded.stops));
+    } else {
+      // No stored route (a saved plan's copy): plan it now from where the user is.
+      ({ plan: freshPlan, route } = await planFrom(from, loaded, now()));
+      plan = freshPlan;
+    }
   } catch (err) {
     if (err instanceof ProviderError) throw toAppError(err);
     throw err;
@@ -391,8 +418,9 @@ export async function startNavigation(
     const startedAt = now();
     try {
       await c.query(
-        `UPDATE trips SET status = 'active', started_at = $2, updated_at = now() WHERE id = $1`,
-        [tripId, startedAt],
+        `UPDATE trips SET status = 'active', started_at = $2, updated_at = now(),
+                route_data = COALESCE($3::jsonb, route_data) WHERE id = $1`,
+        [tripId, startedAt, freshPlan ? JSON.stringify(freshPlan) : null],
       );
     } catch (err) {
       if ((err as { code?: string }).code === '23505') {
@@ -404,7 +432,7 @@ export async function startNavigation(
       }
       throw err;
     }
-    const nav = navStops(plan, l.stops);
+    const nav = navStops(plan!, l.stops);
     // The new route starts where the user is, so nothing of it is behind them yet.
     const eta = navigationEta({
       routeDurationS: route.durationSeconds,
@@ -413,11 +441,12 @@ export async function startNavigation(
       stops: nav,
       now: startedAt,
     });
+    // AI plans keep the deadline in `agent`, manual plans at the top level (R02).
+    const spec = plan!.agent?.deadline ?? plan!.deadline ?? null;
+    const checked = plan!.agent?.feasibility ?? plan!.feasibility;
     const deadline = navigationDeadline(
-      plan.agent?.deadline ?? null,
-      plan.agent?.feasibility && 'deadline' in plan.agent.feasibility
-        ? plan.agent.feasibility.deadline
-        : null,
+      spec,
+      checked && 'deadline' in checked ? checked.deadline : null,
       startedAt,
     );
     const progress: Progress = {
@@ -445,7 +474,7 @@ export async function startNavigation(
     );
     await storeSample(c, tripId, from, fix.accuracyM, startedAt);
     return view(
-      { ...l, trip: { ...l.trip, status: 'active', started_at: startedAt } },
+      { ...l, trip: { ...l.trip, status: 'active', started_at: startedAt, route_data: plan! } },
       await state(c, tripId),
     );
   });
@@ -707,4 +736,108 @@ export async function stopAction(
     const fresh = await load(c, session, tripId, false);
     return view(fresh, await state(c, tripId));
   });
+}
+
+/**
+ * Copies a saved plan into a new, unsaved trip owned like any new trip (history
+ * setting, guest session). Only place IDs, the user's labels, stop order, categories,
+ * stop minutes, route options and the name are copied; never a route or a position.
+ */
+async function copyForNavigation(session: CurrentSession, savedId: string): Promise<string> {
+  return inTransaction(async (c) => {
+    const owner = await ownerColumns(c, session);
+    const { rows } = await c.query<{ id: string }>(
+      `INSERT INTO trips (user_id, session_id, ephemeral_session_id, retain_in_history,
+                          origin_label, destination_label, constraints, planned_stop_minutes,
+                          custom_name, saved_plan)
+       SELECT $3, $4, $5, $6, t.origin_label, t.destination_label, t.constraints,
+              t.planned_stop_minutes, t.custom_name, false
+         FROM trips t WHERE t.id = $7 AND ${OWNED_BY} AND t.saved_plan
+       RETURNING id`,
+      [
+        session.id,
+        session.userId,
+        owner.user_id,
+        owner.session_id,
+        owner.ephemeral_session_id,
+        owner.retain,
+        savedId,
+      ],
+    );
+    const id = rows[0]?.id;
+    if (!id) throw new AppError(404, 'not_found', 'Trip not found.');
+    await c.query(
+      `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label, display_name,
+                               category, duration_minutes, duration_source)
+       SELECT $1, sequence_order, stop_type, place_id, label, display_name, category,
+              duration_minutes, duration_source
+         FROM trip_stops WHERE trip_id = $2`,
+      [id, savedId],
+    );
+    return id;
+  });
+}
+
+/**
+ * A fresh plan for a trip that has no stored route: one Routes call from the user's
+ * position through the stops in their order. Positions of the stops come from the
+ * route itself, so no extra place lookups are made.
+ */
+async function planFrom(
+  from: Point,
+  loaded: Loaded,
+  at: Date,
+): Promise<{ plan: RouteData; route: StoredRoute }> {
+  const stops = loaded.stops;
+  const ahead = stops.filter((s) => s.stop_type === 'waypoint');
+  const destination = stops.find((s) => s.stop_type === 'destination')!;
+  const options = {
+    avoidTolls: loaded.trip.constraints.avoidTolls ?? false,
+    avoidHighways: loaded.trip.constraints.avoidHighways ?? false,
+  };
+  const r = await getMapsProvider().computeRoute(
+    {
+      origin: { location: from },
+      intermediates: ahead.map((s) => ({ placeId: s.place_id! })),
+      destination: { placeId: destination.place_id! },
+      ...options,
+    },
+    { timeoutMs: ROUTE_TIMEOUT_MS },
+  );
+  const legs = r.legs.map((l) => ({
+    distanceMeters: l.distanceMeters,
+    durationSeconds: l.durationSeconds,
+  }));
+  const minutes = ahead.map((s) => s.duration_minutes ?? 0);
+  const plan: RouteData = {
+    version: 1,
+    source: 'manual',
+    points: stops.map((s, i) => ({
+      kind: s.stop_type === 'waypoint' ? 'stop' : s.stop_type,
+      label: s.label,
+      displayName: s.display_name,
+      placeId: s.place_id,
+      location: i === 0 ? from : r.legs[i - 1]!.endLocation,
+      category: null,
+      durationMinutes: s.stop_type === 'waypoint' ? (s.duration_minutes ?? 0) : null,
+      durationSource: null,
+    })),
+    legs,
+    encodedPolyline: r.encodedPolyline,
+    trafficAware: r.trafficAware,
+    options,
+    totals: computeTotals({ legs, stopMinutes: minutes, departureTime: at }),
+    computedAt: at.toISOString(),
+  };
+  const route: StoredRoute = {
+    encodedPolyline: r.encodedPolyline,
+    distanceMeters: r.distanceMeters,
+    durationSeconds: r.durationSeconds,
+    trafficAware: r.trafficAware,
+    computedAt: at.toISOString(),
+    lengthM: 0,
+  };
+  const line = decode(route);
+  route.lengthM = line.length > 1 ? Math.round(lineLengthMeters(line)) : r.distanceMeters;
+  return { plan, route };
 }

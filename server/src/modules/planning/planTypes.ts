@@ -1,3 +1,5 @@
+import type { TimeSpec } from '../../domain/deadline.js';
+import type { Feasibility } from '../../domain/feasibility.js';
 import type { DurationSource, StopCategory } from '../../domain/stopDurations.js';
 import type { TripTotals } from '../../domain/tripTotals.js';
 import type { LatLng } from '../../integrations/maps/types.js';
@@ -32,4 +34,22 @@ export interface TripPlan {
   options: { avoidTolls: boolean; avoidHighways: boolean };
   totals: TripTotals;
   computedAt: string;
+  /** Manual planner (R02): the arrival deadline or trip-length limit and its check.
+   * AI plans keep theirs in `agent` (same meaning). */
+  deadline?: TimeSpec | null;
+  feasibility?: Feasibility;
+  /** Direct trips only (E02): every route Google returned; `selectedRoute` is in use. */
+  routeOptions?: RouteOption[];
+  selectedRoute?: number;
+}
+
+/** One genuine route returned by Google for the same trip (E02). Operational only. */
+export interface RouteOption {
+  encodedPolyline: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  /** Google's own recommendation (routeLabels DEFAULT_ROUTE). */
+  isDefault: boolean;
+  /** A point on this route away from the recommended one, used to keep to it at departure. */
+  via: { lat: number; lng: number } | null;
 }

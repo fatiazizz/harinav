@@ -8,6 +8,8 @@ interface TripRow {
   id: string;
   status: string;
   retain_in_history: boolean;
+  saved_plan: boolean;
+  custom_name: string | null;
   origin_label: string;
   destination_label: string;
   constraints: Record<string, unknown>;
@@ -42,6 +44,11 @@ function toDto(t: TripRow, stops: StopRow[]) {
     id: t.id,
     status: t.status,
     retainInHistory: t.retain_in_history,
+    /** A reusable plan the user chose to keep (R09); not a history record. */
+    savedPlan: t.saved_plan,
+    /** The user's own name for the trip (E04), or null for the default title. */
+    customName: t.custom_name,
+    title: t.custom_name ?? `${t.origin_label} → ${t.destination_label}`,
     originLabel: t.origin_label,
     destinationLabel: t.destination_label,
     options: t.constraints,
@@ -71,7 +78,7 @@ function toDto(t: TripRow, stops: StopRow[]) {
 export type TripDto = ReturnType<typeof toDto>;
 
 /** Where a new trip lives, following the owner type and privacy settings (DEC-07, DEC-33). */
-async function ownerColumns(client: PoolClient, session: CurrentSession) {
+export async function ownerColumns(client: PoolClient, session: CurrentSession) {
   if (!session.userId) {
     return { user_id: null, session_id: session.id, ephemeral_session_id: null, retain: false };
   }
@@ -105,6 +112,7 @@ async function loadStops(client: PoolClient | typeof pool, tripId: string) {
 export async function confirmTrip(
   session: CurrentSession,
   workflowId: string,
+  opts: { save: boolean; name?: string | null } = { save: true },
 ): Promise<{ trip: TripDto; created: boolean }> {
   const client = await pool.connect();
   try {
@@ -132,9 +140,10 @@ export async function confirmTrip(
     }
 
     const plan = workflow.plan_data;
-    // A hard deadline that cannot be met stays until the user changes it (FR-22).
+    // A hard deadline that cannot be met stays until the user changes it (FR-22), in
+    // both planners (R02).
     const agent = (plan as { agent?: { feasibility?: { status?: string } } }).agent;
-    if (agent?.feasibility?.status === 'infeasible') {
+    if ((plan.feasibility ?? agent?.feasibility)?.status === 'infeasible') {
       throw new AppError(
         409,
         'deadline_conflict',
@@ -144,11 +153,16 @@ export async function confirmTrip(
     const owner = await ownerColumns(client, session);
     const origin = plan.points[0]!;
     const destination = plan.points[plan.points.length - 1]!;
+    // A saved plan never keeps the user's GPS position: a plan from "my current location"
+    // is saved without its route (it is recalculated from wherever the user starts).
+    const gpsOrigin = origin.placeId === null;
+    const keepRoute = !opts.save || !gpsOrigin;
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO trips (user_id, session_id, ephemeral_session_id, source_workflow_id,
                           retain_in_history, origin_label, destination_label, constraints,
-                          applied_preferences, planned_stop_minutes, route_data)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+                          applied_preferences, planned_stop_minutes, route_data,
+                          saved_plan, custom_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         owner.user_id,
         owner.session_id,
@@ -163,13 +177,15 @@ export async function confirmTrip(
           (plan as { agent?: { appliedPreferences?: unknown[] } }).agent?.appliedPreferences ?? [],
         ),
         plan.totals.stopMinutes,
-        JSON.stringify(plan),
+        keepRoute ? JSON.stringify(plan) : null,
+        opts.save,
+        opts.name ?? null,
       ],
     );
     const tripId = inserted.rows[0]!.id;
 
     for (const [i, p] of plan.points.entries()) {
-      const gpsOrigin = p.kind === 'origin' && p.placeId === null;
+      const gpsPoint = p.kind === 'origin' && p.placeId === null && !opts.save;
       await client.query(
         `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label, display_name,
                                  category, latitude, longitude, duration_minutes, duration_source)
@@ -182,8 +198,8 @@ export async function confirmTrip(
           p.label,
           p.displayName,
           p.category,
-          gpsOrigin ? p.location.lat : null,
-          gpsOrigin ? p.location.lng : null,
+          gpsPoint ? p.location.lat : null,
+          gpsPoint ? p.location.lng : null,
           p.durationMinutes,
           p.durationSource ?? 'none',
         ],
@@ -218,7 +234,8 @@ export async function getTrip(session: CurrentSession, tripId: string): Promise<
 /** The caller's trips, newest first (summary only: no route data). */
 export async function listTrips(session: CurrentSession) {
   const { rows } = await pool.query<TripRow>(
-    `SELECT t.* FROM trips t WHERE ${OWNED_BY} ORDER BY t.created_at DESC LIMIT 50`,
+    `SELECT t.* FROM trips t WHERE ${OWNED_BY} AND (t.status <> 'planned' OR t.saved_plan)
+      ORDER BY t.created_at DESC LIMIT 50`,
     [session.id, session.userId],
   );
   return rows.map((t) => {
@@ -293,7 +310,8 @@ export async function transitionTrip(
       // The trip's own measured distance (DEC-44) is copied from the navigation state in
       // the same statement, before the trip-end trigger deletes that state.
       await client.query(
-        `UPDATE trips SET status = $2, ${rule.stamp} = now(), updated_at = now(),
+        // Ending a saved plan (cancel) also ends it as a saved plan (R09).
+        `UPDATE trips SET status = $2, ${rule.stamp} = now(), updated_at = now(), saved_plan = false,
                 measured_distance_m = (SELECT round(a.measured_distance_m)::int
                                          FROM active_trip_state a WHERE a.trip_id = $1),
                 distance_quality = (SELECT CASE WHEN a.measurement_gaps > 0 THEN 'incomplete'
@@ -327,4 +345,94 @@ export async function transitionTrip(
   } finally {
     client.release();
   }
+}
+
+// ---------------------------------------------------------------- R09, E04, E01
+
+/**
+ * Removes a trip that "Start navigation" created but could not start (no position,
+ * route failure), and lets the same plan be started or saved again. Only an
+ * unsaved, never-started trip is affected.
+ */
+export async function discardUnstarted(session: CurrentSession, tripId: string): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<{ source_workflow_id: string | null }>(
+      `DELETE FROM trips t WHERE t.id = $3 AND ${OWNED_BY} AND t.status = 'planned'
+          AND NOT t.saved_plan RETURNING source_workflow_id`,
+      [session.id, session.userId, tripId],
+    );
+    const wf = rows[0]?.source_workflow_id;
+    if (wf) {
+      await client.query(
+        `UPDATE workflow_states SET status = 'awaiting_confirmation', completed_at = NULL,
+                updated_at = now() WHERE id = $1 AND status = 'completed'`,
+        [wf],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** A trip name is the user's own label: plain single-line text, 1–60 characters. */
+export const TRIP_NAME_MAX = 60;
+
+/**
+ * Renames one of the caller's trips (E04), or clears the name (null). Nothing else
+ * changes: not the places, the route, the status, the retention or the timestamps
+ * that drive clean-up. No external service is called.
+ */
+export async function renameTrip(
+  session: CurrentSession,
+  tripId: string,
+  name: string | null,
+): Promise<TripDto | null> {
+  const { rowCount } = await pool.query(
+    `UPDATE trips t SET custom_name = $4 WHERE t.id = $3 AND ${OWNED_BY}`,
+    [session.id, session.userId, tripId, name],
+  );
+  return rowCount ? getTrip(session, tripId) : null;
+}
+
+/**
+ * A new editable draft from one of the caller's trips (E01): the stored place IDs,
+ * the user's own labels, the stop order, categories and planned stop minutes, the
+ * route options and the custom name as a suggestion. Nothing from Google is reused:
+ * names, routes and times are fetched fresh when the user plans the draft. No GPS
+ * position, route line or deadline is carried over, and the original trip is not
+ * changed.
+ */
+export async function replanDraft(session: CurrentSession, tripId: string) {
+  const trip = await getTrip(session, tripId);
+  if (!trip) return null;
+  const destination = trip.stops.find((s) => s.type === 'destination');
+  if (!destination?.placeId) return null;
+  const place = (s: { placeId: string | null; label: string }) => ({
+    placeId: s.placeId!,
+    label: s.label,
+    displayName: s.label,
+    secondaryText: '',
+  });
+  const options = trip.options as { avoidTolls?: boolean; avoidHighways?: boolean };
+  return {
+    // The user starts from wherever they are now; they can choose another start.
+    origin: { kind: 'current' as const },
+    destination: place(destination),
+    stops: trip.stops
+      .filter((s) => s.type === 'waypoint' && s.placeId)
+      .map((s) => ({
+        ...place(s),
+        category: s.category ?? 'other',
+        minutes: s.durationSource === 'user' ? s.durationMinutes : null,
+      })),
+    avoidTolls: options.avoidTolls ?? false,
+    avoidHighways: options.avoidHighways ?? false,
+    name: trip.customName,
+  };
 }

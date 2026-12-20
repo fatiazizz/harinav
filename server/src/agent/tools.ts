@@ -23,7 +23,7 @@ export interface PlaceEntry {
   types: string[];
   openNow?: boolean;
   /** How the place was found; a geocode keeps the user's words (for the manual fallback). */
-  via?: 'geocode' | 'search';
+  via?: 'geocode' | 'search' | 'saved';
   query?: string;
   /** For places found along a route: which search, and where they sit on that route. */
   along?: { routeRef: string; category: string; alongM: number; offM: number };
@@ -106,7 +106,7 @@ const SEARCH_TEXT: Record<string, string> = {
 /** Provider text is data: trimmed, length-capped and unable to fake our tags (FR-32). */
 const clean = (s: string, max = 120) => escapeText(s.replace(/\s+/g, ' ').trim()).slice(0, max);
 
-function registerPlace(state: AgentState, p: Omit<PlaceEntry, 'ref'>): PlaceEntry {
+export function registerPlace(state: AgentState, p: Omit<PlaceEntry, 'ref'>): PlaceEntry {
   const existing = state.places.find((x) => x.placeId === p.placeId);
   if (existing) return existing;
   const entry = { ref: `place:${state.places.length + 1}`, ...p };
