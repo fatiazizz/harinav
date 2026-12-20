@@ -26,6 +26,7 @@ test.describe('with location permission granted', () => {
   test('1. current-location origin: suggestions are ranked near the user', async ({ page }) => {
     const cap = captureSearches(page);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await expect(page.getByText(/Location found/)).toBeVisible(); // already granted: no click needed
     const options = await search(page, 'Destination', 'ymca');
     expect(cap.last().searchParams.get('lat')).toBe('47.57');
@@ -38,6 +39,7 @@ test.describe('with location permission granted', () => {
   }) => {
     const cap = captureSearches(page);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await page.getByRole('radio', { name: 'My current location' }).click();
     await expect(page.getByText(/Location found/)).toBeVisible();
     await page.getByRole('radio', { name: 'Choose a place' }).click();
@@ -51,6 +53,7 @@ test.describe('with location permission granted', () => {
   }) => {
     const cap = captureSearches(page);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await page.getByRole('radio', { name: 'Choose a place' }).click();
     const origins = await search(page, 'Starting point', 'Union Station Toronto');
     await origins.first().click();
@@ -62,6 +65,7 @@ test.describe('with location permission granted', () => {
 
   test('5. an explicit city or country in the search still wins', async ({ page }) => {
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await expect(page.getByText(/Location found/)).toBeVisible();
     const options = await search(page, 'Destination', 'YMCA Hong Kong');
     await expect(options.first()).toContainText('Hong Kong');
@@ -70,6 +74,7 @@ test.describe('with location permission granted', () => {
   test('6. revoking permission drops the location context', async ({ page, context }) => {
     const cap = captureSearches(page);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await expect(page.getByText(/Location found/)).toBeVisible();
     await context.clearPermissions();
     await page.getByRole('radio', { name: 'Choose a place' }).click();
@@ -85,6 +90,7 @@ test.describe('without location permission', () => {
   test('3. manual origin: no location is sent until a place gives an area', async ({ page }) => {
     const cap = captureSearches(page);
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await page.getByRole('radio', { name: 'Choose a place' }).click();
     const origins = await search(page, 'Starting point', 'Signal Hill St. Johns');
     expect(cap.last().searchParams.get('lat')).toBeNull();

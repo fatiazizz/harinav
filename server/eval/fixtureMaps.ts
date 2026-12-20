@@ -109,17 +109,51 @@ export class FixtureMaps implements MapsProvider {
   }): Promise<RouteResult> {
     this.calls.push({ method: 'computeRoute', input });
     const n = input.intermediates.length + 1;
+    // A straight-line route through the actual points, so "along the route" works.
+    const points = [input.origin, ...input.intermediates, input.destination].map((w) =>
+      this.locate(w),
+    );
     return {
       distanceMeters: 3000 * n,
       durationSeconds: 360 * n,
-      encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+      encodedPolyline: encodePolyline(points),
       trafficAware: true,
       legs: Array.from({ length: n }, (_, i) => ({
         distanceMeters: 3000,
         durationSeconds: 360,
-        startLocation: { lat: 47.56 + i * 0.001, lng: -52.71 },
-        endLocation: { lat: 47.56 + (i + 1) * 0.001, lng: -52.71 },
+        startLocation: points[i]!,
+        endLocation: points[i + 1]!,
       })),
     };
   }
+
+  private locate(w: Waypoint): { lat: number; lng: number } {
+    if ('location' in w) return w.location;
+    const p = CATALOGUE.flatMap((c) => c.places).find((x) => x.placeId === w.placeId);
+    return p?.location ?? { lat: 47.56, lng: -52.71 };
+  }
+}
+
+/** Google's encoded polyline format (for fixture routes). */
+function encodePolyline(points: { lat: number; lng: number }[]): string {
+  let out = '';
+  let prevLat = 0;
+  let prevLng = 0;
+  const enc = (v: number) => {
+    let x = v < 0 ? ~(v << 1) : v << 1;
+    while (x >= 0x20) {
+      out += String.fromCharCode((0x20 | (x & 0x1f)) + 63);
+      x >>= 5;
+    }
+    out += String.fromCharCode(x + 63);
+  };
+  for (const p of points) {
+    const lat = Math.round(p.lat * 1e5);
+    const lng = Math.round(p.lng * 1e5);
+    enc(lat - prevLat);
+    enc(lng - prevLng);
+    prevLat = lat;
+    prevLng = lng;
+  }
+  return out;
 }

@@ -5,12 +5,14 @@ proposes tool calls; the backend validates and runs allowlisted tools against Go
 calculates distances, ETA and feasibility deterministically, and saves a trip only after the user
 confirms. Registered users can opt in to trip history and a small set of structured preferences.
 
-> **Project status:** Phase 1, checkpoint CP2. Implemented so far: project skeleton, PostgreSQL
-> schema with database-level safety rules, guest sessions, Google Maps integration (place search,
-> traffic-aware multi-stop routes), the map, current location with a typed fallback, the **manual
-> trip planner** with confirmation, rate limits, CI.
-> **Not yet implemented:** AI planning, accounts, history screens, preferences, live navigation.
-> The sections below are updated as each phase lands.
+> **Project status:** Phase 3, checkpoint CP4 (awaiting the owner's review). Implemented so far:
+> project skeleton, PostgreSQL schema with database-level safety rules, guest sessions, Google Maps
+> integration, the map, current location with a typed fallback, the **manual trip planner**, and
+> **AI trip planning** (Capability A): describe a trip in plain English; the agent looks places up,
+> routes, and proposes a plan with assumptions and deadline checks; nothing is saved until you
+> confirm. Also: clarification questions, retry from the failed step, and the manual planner as a
+> prefilled fallback. Rate limits and daily cost caps; CI.
+> **Not yet implemented:** accounts, history screens, preferences (Capability D), live navigation.
 
 | Document | Purpose |
 |---|---|
@@ -20,6 +22,7 @@ confirms. Registered users can opt in to trip history and a small set of structu
 | [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md) | Data, retention, Google storage terms, controls |
 | [docs/API.md](docs/API.md) | REST API reference with examples |
 | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | What was tested, how, and the actual results |
+| [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) | How the OpenAI model was chosen; measured latency and cost |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Schedule and checkpoints |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Record of owner decisions and AI-assisted work |
 
@@ -75,6 +78,7 @@ Location, and pick or type a position.
 | `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key (Places API (New), Geocoding, Routes only) |
 | `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name (default `gpt-5.4-mini`, see docs/MODEL_SELECTION.md) |
 | `server/.env` | `OPENAI_DAILY_CAP_REQUESTS` | Daily cap on OpenAI requests (agent turns), default 300 |
+| `server/.env` | `FAULT_INJECT` | Development/test only: make one agent tool fail, e.g. `compute_route:once` (refused in production) |
 | `server/.env` | `MAPS_DAILY_CAP_*` | Daily caps on paid Google calls per category (docs/API.md) |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_MAP_ID` | Optional map ID; defaults to Google's demo ID |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
@@ -109,6 +113,10 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
 - The origin marker shows your exact position; the route line starts at the nearest road.
 - Changing the planner form clears the calculated route; plan again before confirming.
 - Live-provider and browser tests are not run in CI because they need real API keys.
+- AI planning understands English requests only. It may still ask a question a person would not
+  need. When the stops it picks would double back, the backend picks better ones from the same
+  results and says so on the plan.
+- An AI plan's stops are the first good matches along the route, not a full detour optimisation.
 - The map uses Google's `DEMO_MAP_ID` unless `VITE_GOOGLE_MAPS_MAP_ID` is set.
 - See [docs/REQUIREMENTS_v1.1.md §7](docs/REQUIREMENTS_v1.1.md) for all deferred items.
 

@@ -14,6 +14,7 @@ import { loadSession } from './middleware/session.js';
 import { planningRouter } from './modules/planning/planningRoutes.js';
 import { systemRouter } from './modules/system/systemRoutes.js';
 import { tripRouter } from './modules/trips/tripRoutes.js';
+import { workflowRouter } from './modules/workflows/workflowRoutes.js';
 
 export interface AppOptions {
   rateLimits?: Partial<RateLimitConfig>;
@@ -46,6 +47,7 @@ export function createApp(options: AppOptions = {}) {
   app.use('/api', requireSameOrigin);
   app.use('/api', systemRouter);
   app.use('/api', planningRouter(limits));
+  app.use('/api', workflowRouter(limits));
   app.use('/api', tripRouter);
 
   app.use(notFound);

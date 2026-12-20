@@ -137,3 +137,70 @@ export interface Trip {
 }
 
 export type TripSummary = Omit<Trip, 'stops' | 'plan'>;
+
+// ---------------------------------------------------------------- AI planning
+export type Alternative =
+  | { kind: 'skip_stop'; stopIndex: number; label: string; savesStopMinutes: number }
+  | { kind: 'shorten_stops'; savesStopMinutes: number }
+  | { kind: 'later_deadline'; suggested: string };
+
+export type Feasibility =
+  | { status: 'no_deadline' }
+  | { status: 'feasible'; deadline: string; spareMinutes: number }
+  | { status: 'infeasible'; deadline: string; shortByMinutes: number; alternatives: Alternative[] };
+
+export interface AgentTripPlan extends TripPlan {
+  agent: {
+    assumptions: string[];
+    feasibility: Feasibility;
+    appliedPreferences: {
+      key: string;
+      value: boolean | number | string;
+      source: 'request' | 'saved';
+      overrides?: boolean | number | string;
+    }[];
+    notes: string[];
+  };
+}
+
+export interface PrefillPlace {
+  placeId: string;
+  label: string;
+  displayName: string;
+  secondaryText: string;
+}
+
+export interface WorkflowView {
+  id: string;
+  status:
+    | 'processing'
+    | 'awaiting_clarification'
+    | 'awaiting_confirmation'
+    | 'completed'
+    | 'failed'
+    | 'cancelled';
+  request: string | null;
+  steps: {
+    n: number;
+    tool: string;
+    status: 'pending' | 'in_progress' | 'completed' | 'failed';
+    summary: string;
+    ms?: number;
+    reused?: boolean;
+    error?: string;
+  }[];
+  plan: AgentTripPlan | null;
+  clarification: {
+    question: string;
+    candidates: { ref: string; placeId: string; name: string; address: string }[];
+  } | null;
+  error: { code: string; message: string; retryable: boolean } | null;
+  fallback: {
+    destination: PrefillPlace | null;
+    stops: (PrefillPlace & { category: StopCategory; minutes: number | null })[];
+  } | null;
+  canRetry: boolean;
+  canClarify: boolean;
+  timing: { turns: number; aiMs: number };
+  model: string | null;
+}

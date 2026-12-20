@@ -369,3 +369,120 @@ button.link {
 .trip-list li {
   margin-bottom: 6px;
 }
+
+/* ---------------------------------------------------------------- AI planner */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.mode-switch {
+  margin-bottom: 1rem;
+}
+.ai-planner textarea,
+.answer-row input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ai-planner textarea {
+  resize: vertical;
+}
+.request {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--primary);
+  background: #f5f8fc;
+  border-radius: 0 6px 6px 0;
+}
+.steps {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  font-size: 0.9rem;
+}
+.step {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+}
+.step__icon {
+  width: 1.2rem;
+  flex: none;
+  text-align: center;
+}
+.step--completed .step__icon {
+  color: #1e7e34;
+}
+.step--failed .step__icon,
+.step--failed {
+  color: var(--error);
+}
+.clarify .question {
+  font-weight: 600;
+}
+.candidates {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  display: grid;
+  gap: 0.4rem;
+}
+.candidate {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+.candidate:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.answer-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+.agent-details {
+  margin: 0.75rem 0;
+}
+.agent-details .ok {
+  color: #1e7e34;
+}
+.conflict {
+  border: 1px solid var(--warn);
+  background: #fff8f1;
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+}
+.alternatives {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.assumptions h4 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+.assumptions ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}

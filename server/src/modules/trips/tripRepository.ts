@@ -132,6 +132,15 @@ export async function confirmTrip(
     }
 
     const plan = workflow.plan_data;
+    // A hard deadline that cannot be met stays until the user changes it (FR-22).
+    const agent = (plan as { agent?: { feasibility?: { status?: string } } }).agent;
+    if (agent?.feasibility?.status === 'infeasible') {
+      throw new AppError(
+        409,
+        'deadline_conflict',
+        'This plan misses your arrival time. Choose one of the options first.',
+      );
+    }
     const owner = await ownerColumns(client, session);
     const origin = plan.points[0]!;
     const destination = plan.points[plan.points.length - 1]!;

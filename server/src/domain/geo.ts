@@ -46,18 +46,29 @@ export function decodePolyline(encoded: string): Point[] {
   return points;
 }
 
+/** Where a point sits relative to a route line. */
+export interface RoutePosition {
+  /** Shortest distance from the point to the line, in metres. */
+  offRouteMeters: number;
+  /** Distance from the start of the route to the closest point on the line, in metres. */
+  alongRouteMeters: number;
+}
+
 /**
- * Shortest distance in metres from `p` to the route line. Uses a local flat
- * projection around `p`, which is accurate to well under a metre at the
- * distances that matter for the 75 m off-route threshold.
+ * Projects `p` onto the route line. Uses a local flat projection around `p`,
+ * which is accurate to well under a metre at the distances that matter for
+ * the 75 m off-route threshold.
  */
-export function distanceToRouteMeters(p: Point, route: Point[]): number {
-  if (route.length === 0) return Infinity;
-  if (route.length === 1) return haversineMeters(p, route[0]!);
+export function routePosition(p: Point, route: Point[]): RoutePosition {
+  if (route.length === 0) return { offRouteMeters: Infinity, alongRouteMeters: 0 };
+  if (route.length === 1)
+    return { offRouteMeters: haversineMeters(p, route[0]!), alongRouteMeters: 0 };
   const mPerDegLat = (Math.PI * EARTH_RADIUS_M) / 180;
   const mPerDegLng = mPerDegLat * Math.cos(rad(p.lat));
   const xy = (q: Point) => ({ x: (q.lng - p.lng) * mPerDegLng, y: (q.lat - p.lat) * mPerDegLat });
   let best = Infinity;
+  let bestAlong = 0;
+  let travelled = 0;
   for (let i = 0; i < route.length - 1; i++) {
     const a = xy(route[i]!);
     const b = xy(route[i + 1]!);
@@ -67,7 +78,16 @@ export function distanceToRouteMeters(p: Point, route: Point[]): number {
     // Projection of the origin (p) onto segment ab, clamped to the segment.
     const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2));
     const d = Math.hypot(a.x + t * dx, a.y + t * dy);
-    if (d < best) best = d;
+    if (d < best) {
+      best = d;
+      bestAlong = travelled + t * Math.sqrt(len2);
+    }
+    travelled += Math.sqrt(len2);
   }
-  return best;
+  return { offRouteMeters: best, alongRouteMeters: bestAlong };
+}
+
+/** Shortest distance in metres from `p` to the route line. */
+export function distanceToRouteMeters(p: Point, route: Point[]): number {
+  return routePosition(p, route).offRouteMeters;
 }

@@ -163,7 +163,7 @@ export class GoogleMapsProvider implements MapsProvider {
       : SEARCH_MASK;
     const body = {
       textQuery: input.query,
-      pageSize: Math.min(Math.max(input.maxResults ?? 5, 1), 5),
+      pageSize: Math.min(Math.max(input.maxResults ?? 5, 1), 20),
       ...(input.alongPolyline
         ? { searchAlongRouteParameters: { polyline: { encodedPolyline: input.alongPolyline } } }
         : {}),

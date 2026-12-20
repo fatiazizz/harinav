@@ -5,6 +5,7 @@ import { computeTotals } from '../domain/tripTotals.js';
 import type { LatLng, MapsProvider, RouteResult } from '../integrations/maps/types.js';
 import type { PlanPoint, TripPlan } from '../modules/planning/planTypes.js';
 import type { SaveTripArgs } from './schemas.js';
+import { repairStopOrder } from './stopOrder.js';
 import { findPlace, ToolUsageError, type AgentState } from './tools.js';
 
 export const CATEGORY_NAMES: Record<StopCategory, string> = {
@@ -111,8 +112,17 @@ function resolveRoutePrefs(proposal: SaveTripArgs, saved: AppliedPreference[]) {
  * fix (unknown refs) so it gets one more chance within the budget.
  */
 export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult> {
-  const { proposal, state, userText } = input;
+  const { state, userText } = input;
   const notes: string[] = [];
+  // Unknown refs are reported to the model first; only then is the stop choice checked.
+  for (const s of input.proposal.stops) findPlace(state, s.ref);
+  const repaired = repairStopOrder(input.proposal, state.places);
+  const proposal = { ...input.proposal, stops: repaired.stops };
+  for (const c of repaired.changed) {
+    notes.push(
+      `Stop ${c.index + 1}: chose ${c.to} instead of ${c.from}, so the trip does not double back.`,
+    );
+  }
 
   if (proposal.origin.ref === 'CURRENT_LOCATION' && !input.currentLocation) {
     return {

@@ -7,6 +7,7 @@ import {
   type StopCategory,
   type Trip,
   type TripPlan,
+  type WorkflowView,
 } from '../../api/client';
 import { CATEGORY_LABELS, formatClock, formatDuration, formatKm } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
@@ -25,6 +26,8 @@ interface Props {
   location: { state: LocationState; request: () => void };
   onPlan: (plan: TripPlan | null) => void;
   onSaved: (trip: Trip) => void;
+  /** What the AI planner had already verified, when falling back to manual planning (DEC-21). */
+  prefill?: WorkflowView['fallback'];
 }
 
 const newStop = (): StopDraft => ({
@@ -39,11 +42,24 @@ const newStop = (): StopDraft => ({
  * planning fails (DEC-21). Stops are routed in the order shown; the user can
  * reorder them and plan again before confirming.
  */
-export function ManualPlanner({ location, onPlan, onSaved }: Props) {
+export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
   const [originMode, setOriginMode] = useState<'current' | 'place'>('current');
   const [origin, setOrigin] = useState<PickedPlace | null>(null);
-  const [destination, setDestination] = useState<PickedPlace | null>(null);
-  const [stops, setStops] = useState<StopDraft[]>([]);
+  const [destination, setDestination] = useState<PickedPlace | null>(prefill?.destination ?? null);
+  const [stops, setStops] = useState<StopDraft[]>(
+    () =>
+      prefill?.stops.map((s) => ({
+        key: crypto.randomUUID(),
+        place: {
+          placeId: s.placeId,
+          label: s.label,
+          displayName: s.displayName,
+          secondaryText: s.secondaryText,
+        },
+        category: s.category,
+        minutes: s.minutes ? String(s.minutes) : '',
+      })) ?? [],
+  );
   const [avoidTolls, setAvoidTolls] = useState(false);
   const [avoidHighways, setAvoidHighways] = useState(false);
   const [result, setResult] = useState<PlanResponse | null>(null);
@@ -142,6 +158,11 @@ export function ManualPlanner({ location, onPlan, onSaved }: Props) {
   return (
     <section className="planner" aria-labelledby="planner-title">
       <h2 id="planner-title">Plan a trip</h2>
+      {prefill && (prefill.destination || prefill.stops.length > 0) && (
+        <p className="field-hint">
+          Filled in with what the AI planner had already found. Check it and complete the rest.
+        </p>
+      )}
 
       <fieldset className="origin">
         <legend>Start</legend>

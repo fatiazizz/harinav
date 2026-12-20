@@ -44,7 +44,10 @@ they are built. Summary of the full design: ARCHITECTURE §8. Requirement AR-05.
 |---|---|---|
 | `GET /api/places/autocomplete` | 300 / hour | 600 / hour |
 | `POST /api/trips/plan/manual` | 60 / hour | 120 / hour |
-| AI planning (Phase 3) | 20 / day (guest), 60 / day (user) | 30 / hour |
+| AI planning: `POST /api/trips/plan`, `/clarify`, `/retry` (each starts a model run) | 20 / day per guest session, 60 / day per account | 30 / hour |
+| `POST /api/workflows/:id/adjust` | shares the 60 / hour route-plan limit | 120 / hour |
+
+Also: one AI planning run at a time per session (`409 planning_in_progress`).
 
 ## Cost controls (Google Maps Platform)
 
@@ -57,7 +60,7 @@ overshoot** (one atomic increment-if-below-cap statement). Retries count. Days a
 |---|---|---|---|---|---|
 | Autocomplete (`MAPS_DAILY_CAP_AUTOCOMPLETE`) | 400 | suggestions while typing | Autocomplete Requests | 10,000 | $2.83 |
 | Place details (`MAPS_DAILY_CAP_PLACE_DETAILS`) | 150 | area of a picked place (UAT-001), `location` only | Place Details Essentials | 10,000 | $5.00 |
-| Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 | AI agent place search (Phase 3) | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
+| Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 | AI agent: one per named place and one per kind of stop (a two-stop plan uses about 3, so about 20 plans a day); along a route it asks for 20 results in the same request | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
 | Routes (`MAPS_DAILY_CAP_ROUTES`) | 150 | every route (traffic-aware) | Compute Routes Pro (traffic-aware) | 5,000 | $10.00 |
 
 **OpenAI** (`OPENAI_DAILY_CAP_REQUESTS`, default 300 requests per UTC day, counted in the same
@@ -214,6 +217,103 @@ Response `201`:
 - Planning again in the same session replaces the previous unconfirmed manual plan.
 - Errors: `400` validation, `422 place_not_found` / `route_not_possible`, `503 maps_unavailable`.
 
+### `POST /api/trips/plan` — AI planning (Capability A)
+
+Starts the agent in the background and returns at once. Follow it with `GET /api/workflows/:id`.
+
+```json
+{
+  "text": "Drive me to Avalon Mall, stop for gas and then coffee. I need to be there by 5:30 pm.",
+  "timeZone": "America/St_Johns",
+  "location": { "lat": 47.5734, "lng": -52.7329 }
+}
+```
+
+- `text`: 3 to 1,000 characters. `timeZone`: a valid IANA name. `location`: the browser's GPS, or `null`.
+- **The location is used only for Google requests.** It is never shown to the model (the model
+  sees the token `CURRENT_LOCATION`) and is not kept in the agent's state. As with the manual
+  planner, a finished plan's origin point holds it until the trip ends.
+- `202 { "workflowId": "…", "status": "processing" }`.
+- Errors:
+  - `400` validation
+  - `403` / `415` CSRF checks
+  - `409 planning_in_progress`
+  - `429 rate_limited` (`limit: "ai_plan_ip"` or `"ai_plan_daily"`)
+  - `503 ai_not_configured` / `maps_not_configured`
+
+### `GET /api/workflows/:id`
+
+The state of a plan: the caller's own session or account only; otherwise `404`.
+
+```json
+{
+  "workflow": {
+    "id": "…",
+    "status": "awaiting_confirmation",
+    "request": "Drive me to Avalon Mall, …",
+    "steps": [
+      { "n": 1, "tool": "geocode_place", "status": "completed", "summary": "Searched for “Avalon Mall”: 3 result(s)", "ms": 424 },
+      { "n": 2, "tool": "compute_route", "status": "completed", "summary": "Route: 4.4 km, 9 min driving", "ms": 344 }
+    ],
+    "plan": { "…": "a TripPlan plus `agent`: assumptions, feasibility, appliedPreferences, notes" },
+    "clarification": null,
+    "error": null,
+    "fallback": null,
+    "canRetry": false,
+    "canClarify": false,
+    "timing": { "turns": 4, "aiMs": 5145 },
+    "model": "gpt-5.4-mini"
+  }
+}
+```
+
+- `status`: `processing` → `awaiting_confirmation` | `awaiting_clarification` | `failed`; then `completed` after confirmation.
+- `clarification`: `{ question, candidates: [{ ref, placeId, name, address }] }`, verified places only.
+- `error`: `{ code, message, retryable }`. Codes:
+  - `budget_exhausted`, `turn_limit`, `provider_unavailable`, `interrupted`, `internal_error`: retryable
+  - `provider_quota`, `provider_configuration`, `cannot_plan`, `model_refused`, `route_not_possible`: not retryable
+- `fallback` (when failed or asking): what the manual planner should start with (DEC-21), `{ destination, stops }`.
+- `plan.agent.feasibility`: `no_deadline` | `feasible { deadline, spareMinutes }` | `infeasible { deadline, shortByMinutes, alternatives[] }`.
+- A run cut off by a server restart is reported as `failed` / `interrupted` and can be retried.
+
+### `POST /api/workflows/:id/clarify`
+
+```json
+{ "candidateRef": "place:2", "answer": null, "location": { "lat": 47.57, "lng": -52.73 } }
+```
+
+- Give a tapped candidate (`candidateRef`), a typed `answer` (≤ 300 characters), or both.
+- **A tapped candidate is passed on as its reference only**, so Google's text never becomes the
+  user's words (labels, DEC-44).
+- At most 3 answers per plan.
+- `202`. Errors:
+  - `409 not_awaiting_clarification`
+  - `409 clarification_limit`
+  - `422 invalid_candidate`
+
+### `POST /api/workflows/:id/retry`
+
+```json
+{ "location": { "lat": 47.57, "lng": -52.73 } }
+```
+
+- Resumes a retryable failure from the failed step. Completed steps are reused and never repeated (FR-24).
+- At most 2 retries.
+- `202`. Errors: `409 not_retryable`, `409 retry_limit`.
+
+### `POST /api/workflows/:id/adjust` — answer a deadline conflict (FR-22)
+
+```json
+{ "action": "skip_stop", "stopIndex": 0 }
+```
+
+- `action`: `skip_stop` (with `stopIndex`), `shorten_stops` (every stop to 5 min), `later_deadline`
+  (the suggested time), or `remove_deadline`.
+- Recomputed by the backend from the stored proposal: one Routes call and no model call.
+- `200 { "plan": … }`. Errors:
+  - `409 not_adjustable`
+  - `422 invalid_stop` / `no_conflict` / `adjust_failed`
+
 ## Trips
 
 ### `POST /api/trips` — confirm a plan
@@ -226,7 +326,8 @@ The only way a trip is created (explicit confirmation, DEC-22).
 
 `201` with the new trip. **Idempotent:** confirming the same plan again returns the same trip with
 `200`, never a duplicate. `404` if the plan is not the caller's; `409 plan_not_confirmable` if it is
-no longer waiting for confirmation.
+no longer waiting for confirmation; `409 deadline_conflict` if an AI plan still misses the user's
+arrival time (the user must pick an option first, FR-22).
 
 Where the trip is kept: guest → the guest session; registered user with history ON → their
 history; registered user with history OFF → only until the session or trip ends (DEC-33).

@@ -80,3 +80,19 @@ describe('geometry (DEC-30, DEC-44)', () => {
     expect(distanceToRouteMeters(beyond, route)).toBeCloseTo(haversineMeters(beyond, route[1]!), 0);
   });
 });
+
+describe('routePosition', () => {
+  it('gives the distance along the route to the closest point, and the distance off it', async () => {
+    const { routePosition } = await import('../../src/domain/geo.js');
+    // A straight line due north, about 11.1 km long.
+    const line = [
+      { lat: 47.5, lng: -52.7 },
+      { lat: 47.6, lng: -52.7 },
+    ];
+    const pos = routePosition({ lat: 47.55, lng: -52.699 }, line);
+    expect(pos.alongRouteMeters).toBeGreaterThan(5500);
+    expect(pos.alongRouteMeters).toBeLessThan(5600);
+    expect(pos.offRouteMeters).toBeGreaterThan(60);
+    expect(pos.offRouteMeters).toBeLessThan(90);
+  });
+});

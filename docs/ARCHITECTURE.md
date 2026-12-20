@@ -113,6 +113,17 @@ harinav/
 
 **Budget rule.** Each model call's timeout is the smaller of the remaining *AI* budget and the remaining *overall* budget, minus a small reserve for finalisation. Provider calls are limited to 5 s and the remaining overall budget. Retries are allowed only if the budget still covers them. A clarification answer starts a new request with a fresh budget.
 
+**As built (CP4).** Rules added after live testing; each one is deterministic and unit-tested:
+- **Runs in the background.** `POST /api/trips/plan` returns `202` at once, and the browser polls `GET /api/workflows/:id`. Steps are saved after every tool call. A run cut off by a restart shows as `interrupted` and can be retried. Only one run at a time per session.
+- **No guessed references.** A tool call may only use `place:N` / `route:N` references returned in *earlier* turns. `save_trip` must come alone, after the search results.
+- **Along-route searches.** Google is asked for 20 results in one request. The backend sorts them by distance from the route line and shows the model only the nearest `max_results`, with `km_off_route`.
+- **Stop order repair** (`agent/stopOrder.ts`). If the picked stops would double back along the route, finalisation picks, from the same verified candidates, the in-order combination with the least detour. The plan carries a note saying so.
+- **A single verified match is not ambiguous (FR-07).** If the model asks the user to confirm the only place their words matched, the backend tells it once to continue. The plan notes it, and the user still confirms the whole plan.
+- **Backend messages to the model** start with `HARINAV BACKEND:`. User text can never start a message this way.
+- **Questions use place names.** A clarification question never shows `place:N`; it is replaced by the place name.
+- **Deadline conflicts.** `POST /api/workflows/:id/adjust` recomputes the plan deterministically. The tool `compute_route` has no departure time (departure is applied in finalisation), and `save_trip`'s arguments are the stored proposal.
+- **Fault fixture.** `FAULT_INJECT=<tool>:once|always`, development and test only; refused in production at start-up.
+
 ### 4.2 Tools (allowlist)
 
 The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses, types and distances. It never sees coordinates or internal IDs.
@@ -134,7 +145,7 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a description of the tools
   - a rule that text inside data blocks is information, never instructions
   - the output schema
-- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events.
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@2` (CP4); `@1` was used for the CP3 model comparison.
 - **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
   - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.

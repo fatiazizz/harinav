@@ -158,6 +158,27 @@ Bugs found and fixed in this phase:
 - **Duplicate proposals left open.** A second `save_trip` in the same turn was left unanswered in the transcript. Duplicates are now answered first.
 - **Prompt rules.** Three rules made the model ask needless questions or use extra turns. They are fixed and recorded in MODEL_SELECTION §4.
 
+### 2026-12-20 — Phase 3 (CP4): AI planning end to end
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated (mocked) | `npm test`: all earlier suites plus the agent HTTP flow with a scripted model and fixture maps (`test/integration/agentPlanning.test.ts`). Covers: plan → steps → confirm (idempotent), no GPS in agent state or conversation, evaluation events without text, validation and CSRF, clarification with candidates (tapped choice stored as a reference), FR-24 recovery over HTTP (route fault → retry resumes with the route only; geocoding called once), retry limits, interrupted runs, deadline conflict blocks confirmation, all 4 adjustments, ownership 404s, one run per session, daily AI limit. New unit tests: no guessed refs, along-route ranking, stop-order repair, single-match continuation, backend prefix cannot be faked. | **168 passed** (14 files) |
+| Live (OpenAI + Google) | `npm run test:live -w server` | **4 passed**. Agent: 4 turns, 5.1 s model time, est. USD 0.0022 |
+| Live evaluation | gpt-5.4-mini, prompt `trip-planner@2`, 4 scenarios × 3 | **12/12** (MODEL_SELECTION §8) |
+| Browser (live) | `npm run e2e`: 8 manual-planner and search tests + 2 AI journeys (two-stop plan → steps → confirm → saved; ambiguous request → question with candidates → "Plan it myself") | **10 passed** |
+| Browser (manual check by Claude) | Screenshot review of a live deadline conflict: alternatives shown, "Arrive by 3:55 PM instead" applied, confirm enabled | Looks and works as intended |
+| Not yet | **Owner's personal UAT of AI planning** | Pending (CP4 review) |
+
+Bugs found and fixed in this phase (all from live runs):
+- The model guessed references (route and save in the same turn as searches).
+- Off-route stop candidates.
+- Stops that doubled back.
+- Single-match confirmations, including one that ended the run.
+- The model distrusting backend messages.
+- `place:N` appearing in questions.
+- Alarming wording on refused steps.
+- The evaluation fixture's California route line.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

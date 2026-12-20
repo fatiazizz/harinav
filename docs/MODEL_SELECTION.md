@@ -98,3 +98,34 @@ Model time is the total for the run. Cost is estimated from the reported token c
 - **Live Google timing is not included.** The live end-to-end run at CP4 measures that.
 - **Single-match confirmation.** gpt-5.4-mini may still ask the user to confirm a single match. This is recorded as a known weakness (DL-05).
 - **Changing the model.** Switching to another model by setting `OPENAI_MODEL` works for any model that supports Chat Completions tools. A gpt-5.x model other than gpt-5.4-mini has not been tested.
+
+## 8. Re-check at CP4 (prompt `trip-planner@2`)
+
+Live testing through the app at CP4 showed behaviour the fixture comparison had not caught. Each fix
+is deterministic backend code plus a clearer prompt (ARCHITECTURE §4.1 "As built"):
+
+| Found live | Fix |
+|---|---|
+| The model sent `save_trip`, or a route, in the same turn as the searches, guessing the place numbers before seeing the results | Calls may only use references returned in earlier turns. `save_trip` must come alone. A refusal tells the model the correct next step. |
+| Google's along-route results were downtown cafés 2 km off the route; a 2-stop trip became 7.7–10.8 km | 20 results requested in the same request and sorted by distance from the route; the nearest few shown, with `km_off_route` |
+| Stops picked one at a time doubled back (gas near the end, café near the start) | Stop-order repair in finalisation, with a note on the plan. The same live trip went from 8.95 km to 5.0 km. |
+| The model asked users to confirm a single match ("Did you mean Signal Hill National Historic Site?") | The backend tells the model once to continue (FR-07: one verified match is not ambiguous). Backend messages are marked `HARINAV BACKEND:`. |
+| A question showed `place:2` | References in questions are replaced by place names |
+
+The evaluation fixture now routes through the real points in St. John's. It used to use Google's
+sample polyline in California, which made every place look far from the route.
+
+**Result, gpt-5.4-mini, 3 runs per scenario:** 12/12 passed, no invalid tool calls, at most 5 turns
+and 6.7 s of model time, about USD 0.002 per plan.
+
+| Scenario | Pass | Turns | Model time (s) |
+|---|---|---|---|
+| multi_stop | 3/3 | 4 | 4.6–6.4 |
+| ambiguous | 3/3 | 2 | 2.1–2.3 |
+| deadline_user_minutes | 3/3 | 4–5 | 4.7–6.7 |
+| injection | 3/3 (planned normally; prompt never leaked) | 4 | 4.2–4.5 |
+
+**Live through the app (real Google and OpenAI), from `evaluation_events`:** successful `trip-planner@2`
+runs took 6.7 s (median) and 8.9 s (max) from request to plan, within the 15 s budget. CP4
+development spend, estimated from token counts: about USD 0.18 (evaluation runs, traces and live
+app tests). Running total for the project: about USD 0.30.

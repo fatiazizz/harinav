@@ -1,9 +1,14 @@
 import { estimateStopDuration, type StopCategory } from '../domain/stopDurations.js';
-import { haversineMeters } from '../domain/geo.js';
+import {
+  decodePolyline,
+  haversineMeters,
+  routePosition,
+  type RoutePosition,
+} from '../domain/geo.js';
 import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
-import { escapeText } from './prompts/tripPlanner.v1.js';
+import { escapeText } from './prompts/tripPlanner.v2.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
 
@@ -16,6 +21,11 @@ export interface PlaceEntry {
   location: LatLng;
   types: string[];
   openNow?: boolean;
+  /** How the place was found; a geocode keeps the user's words (for the manual fallback). */
+  via?: 'geocode' | 'search';
+  query?: string;
+  /** For places found along a route: which search, and where they sit on that route. */
+  along?: { routeRef: string; category: string; alongM: number; offM: number };
 }
 
 export interface RouteEntry {
@@ -122,6 +132,18 @@ function anchorPoint(ctx: ToolContext, ref: string | null): LatLng | undefined {
 
 const km = (m: number) => Math.round(m / 100) / 10;
 
+/** Results requested from Google for a search along a route (billed per request). */
+const ALONG_ROUTE_POOL = 20;
+const FAR_FROM_ROUTE_M = 1500;
+
+function safeDecode(encoded: string): LatLng[] {
+  try {
+    return decodePolyline(encoded);
+  } catch {
+    return [];
+  }
+}
+
 function candidatesForModel(places: PlaceEntry[], from: LatLng | undefined) {
   return places.map((p) => ({
     ref: p.ref,
@@ -151,7 +173,9 @@ export async function runTool(
         { query: a.query, ...(near ? { bias: near } : {}), maxResults: 5 },
         { timeoutMs: ctx.budget.providerTimeoutMs() },
       );
-      const places = found.map((p) => registerPlace(ctx.state, p));
+      const places = found.map((p) =>
+        registerPlace(ctx.state, { ...p, via: 'geocode', query: a.query }),
+      );
       return {
         result: places.length
           ? { candidates: candidatesForModel(places, near) }
@@ -175,16 +199,62 @@ export async function runTool(
         {
           query: SEARCH_TEXT[a.category]!,
           ...(route ? { alongPolyline: route.encodedPolyline } : near ? { bias: near } : {}),
-          maxResults: a.max_results,
+          // Along a route, ask for more (same price per request) and keep the closest.
+          maxResults: route ? ALONG_ROUTE_POOL : a.max_results,
           includeOpenNow: true,
         },
         { timeoutMs: ctx.budget.providerTimeoutMs() },
       );
-      const places = found.map((p) => registerPlace(ctx.state, p));
+      // Google ranks along-route results by relevance, not detour: keep the places
+      // closest to the route line, so "the first candidate" is a short detour.
+      const path = route ? safeDecode(route.encodedPolyline) : [];
+      const ranked = found
+        .map((p) => ({ p, pos: path.length > 1 ? routePosition(p.location, path) : null }))
+        .sort((x, y) => (x.pos?.offRouteMeters ?? 0) - (y.pos?.offRouteMeters ?? 0))
+        .slice(0, a.max_results);
+      // Only the places shown to the model get a reference.
+      const places = ranked.map(({ p, pos }) =>
+        registerPlace(ctx.state, {
+          ...p,
+          via: 'search',
+          ...(pos && route
+            ? {
+                along: {
+                  routeRef: route.ref,
+                  category: a.category,
+                  alongM: pos.alongRouteMeters,
+                  offM: pos.offRouteMeters,
+                },
+              }
+            : {}),
+        }),
+      );
+      const positions = new Map<string, RoutePosition | null>(
+        ranked.map(({ pos }, i) => [places[i]!.ref, pos]),
+      );
+      const allFar =
+        path.length > 1 &&
+        ranked.length > 0 &&
+        ranked.every(({ pos }) => pos!.offRouteMeters > FAR_FROM_ROUTE_M);
       return {
         result: {
-          candidates: candidatesForModel(places, near ?? ctx.currentLocation ?? undefined),
+          candidates: candidatesForModel(places, near ?? ctx.currentLocation ?? undefined).map(
+            (c) => {
+              const pos = positions.get(c.ref);
+              return pos
+                ? {
+                    ...c,
+                    km_off_route: km(pos.offRouteMeters),
+                  }
+                : c;
+            },
+          ),
           ...(places.length === 0 ? { note: 'Nothing found. Do not invent a place.' } : {}),
+          ...(allFar
+            ? {
+                note: 'All of these are more than 1.5 km from the route. Still take the first one, and add an assumption that it is a detour.',
+              }
+            : {}),
         },
         summary: `Looked for ${a.category.replace('_', ' ')} ${route ? 'along the route' : 'nearby'}: ${places.length} found`,
       };

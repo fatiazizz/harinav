@@ -6,7 +6,9 @@ import {
   type Trip,
   type TripPlan,
   type TripSummary,
+  type WorkflowView,
 } from './api/client';
+import { AiPlanner } from './features/ai-planner/AiPlanner';
 import { useCurrentLocation } from './features/location/useCurrentLocation';
 import { ManualPlanner, PlanSummary } from './features/manual-planner/ManualPlanner';
 import { TripMap } from './features/map/TripMap';
@@ -20,6 +22,8 @@ export function App() {
   const [trip, setTrip] = useState<Trip | null>(null);
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [plannerKey, setPlannerKey] = useState(0);
+  const [mode, setMode] = useState<'ai' | 'manual'>('ai');
+  const [prefill, setPrefill] = useState<WorkflowView['fallback']>(null);
   const location = useCurrentLocation();
 
   const refreshTrips = useCallback(() => {
@@ -47,8 +51,22 @@ export function App() {
   function planAnother() {
     setTrip(null);
     setPlan(null);
+    setPrefill(null);
     setPlannerKey((k) => k + 1);
   }
+
+  function switchMode(next: 'ai' | 'manual', fill: WorkflowView['fallback'] = null) {
+    setMode(next);
+    setPrefill(fill);
+    setPlan(null);
+    setPlannerKey((k) => k + 1);
+  }
+
+  const saved = (t: Trip) => {
+    setTrip(t);
+    setPlan(t.plan);
+    refreshTrips();
+  };
 
   const focus = location.state.status === 'ready' ? location.state.position : null;
 
@@ -65,6 +83,9 @@ export function App() {
           )}
           {health && health.status !== 'ok' && (
             <span className="badge badge--warn">Server degraded</span>
+          )}
+          {health && health.providers.openai === 'missing' && (
+            <span className="badge badge--warn">AI not configured</span>
           )}
           {health && health.providers.googleMaps === 'missing' && (
             <span className="badge badge--warn">Maps not configured</span>
@@ -98,16 +119,45 @@ export function App() {
               </button>
             </section>
           ) : (
-            <ManualPlanner
-              key={plannerKey}
-              location={location}
-              onPlan={setPlan}
-              onSaved={(t) => {
-                setTrip(t);
-                setPlan(t.plan);
-                refreshTrips();
-              }}
-            />
+            <>
+              <div className="segmented mode-switch" role="tablist" aria-label="Planning mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'ai'}
+                  className={mode === 'ai' ? 'on' : ''}
+                  onClick={() => switchMode('ai')}
+                >
+                  Ask HariNav (AI)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'manual'}
+                  className={mode === 'manual' ? 'on' : ''}
+                  onClick={() => switchMode('manual')}
+                >
+                  Plan it myself
+                </button>
+              </div>
+              {mode === 'ai' ? (
+                <AiPlanner
+                  key={plannerKey}
+                  location={location}
+                  onPlan={setPlan}
+                  onSaved={saved}
+                  onManual={(fill) => switchMode('manual', fill)}
+                />
+              ) : (
+                <ManualPlanner
+                  key={plannerKey}
+                  location={location}
+                  onPlan={setPlan}
+                  onSaved={saved}
+                  prefill={prefill}
+                />
+              )}
+            </>
           )}
 
           {trips.length > 0 && (

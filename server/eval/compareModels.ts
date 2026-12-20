@@ -2,7 +2,7 @@
  * Controlled model comparison (owner-approved, CP3). Runs the real agent loop
  * with real OpenAI models and FIXTURE maps (no Google calls). Usage:
  *   npx tsx eval/compareModels.ts            (from server/)
- * Prints a table and writes eval/results/model-comparison-round2.local.json.
+ * Prints a table and writes eval/results/model-comparison-latest.local.json.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { env } from '../src/config/env.js';
@@ -15,7 +15,9 @@ import { FixtureMaps } from './fixtureMaps.js';
 // Round 1 (2026-12-20) also tried gpt-5.4-mini with reasoning effort 'low':
 // Chat Completions rejects function tools with that setting (HTTP 400), so the
 // adapter now always uses 'none' for gpt-5.x. Round 2 repeats each scenario.
-const CANDIDATES = [{ model: 'gpt-5.4-mini' }, { model: 'gpt-4.1-mini' }];
+const CANDIDATES = (process.env.EVAL_MODELS ?? 'gpt-5.4-mini,gpt-4.1-mini')
+  .split(',')
+  .map((model) => ({ model: model.trim() }));
 const REPEATS = Number(process.env.EVAL_REPEATS ?? 2);
 
 const SCENARIOS = [
@@ -140,6 +142,6 @@ for (const c of CANDIDATES) {
 }
 mkdirSync(new URL('./results/', import.meta.url), { recursive: true });
 writeFileSync(
-  new URL('./results/model-comparison-round2.local.json', import.meta.url),
+  new URL('./results/model-comparison-latest.local.json', import.meta.url),
   JSON.stringify(results, null, 2),
 );

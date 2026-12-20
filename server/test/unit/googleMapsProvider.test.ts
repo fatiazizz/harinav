@@ -177,7 +177,7 @@ describe('GoogleMapsProvider retries, errors and limits', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('limits text search to 5 results and searches along a route when asked', async () => {
+  it('limits text search to Google’s maximum of 20 results and searches along a route when asked', async () => {
     const { provider, fetchMock } = setup([
       json(200, {
         places: [
@@ -195,12 +195,12 @@ describe('GoogleMapsProvider retries, errors and limits', () => {
     const places = await provider.searchText({
       query: 'gas station',
       alongPolyline: 'abc',
-      maxResults: 20,
+      maxResults: 50,
       includeOpenNow: true,
     });
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     const body = JSON.parse(init.body as string);
-    expect(body.pageSize).toBe(5);
+    expect(body.pageSize).toBe(20);
     expect(body.searchAlongRouteParameters).toEqual({ polyline: { encodedPolyline: 'abc' } });
     expect((init.headers as Record<string, string>)['X-Goog-FieldMask']).toContain('openNow');
     expect(places[0]).toMatchObject({ placeId: 'ChIJgas0000001', openNow: true });

@@ -12,6 +12,10 @@ export interface RateLimitConfig {
   autocompletePerIpHour: number;
   routePlanPerSessionHour: number;
   routePlanPerIpHour: number;
+  /** AI planning runs (new requests, answers and retries all start a model run). */
+  aiPlanPerIpHour: number;
+  aiPlanPerGuestDay: number;
+  aiPlanPerUserDay: number;
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
@@ -19,23 +23,33 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   autocompletePerIpHour: 600,
   routePlanPerSessionHour: 60,
   routePlanPerIpHour: 120,
+  aiPlanPerIpHour: 30,
+  aiPlanPerGuestDay: 20,
+  aiPlanPerUserDay: 60,
 };
+const DAY = 24 * HOUR;
 
 const bySession = (req: Request) =>
   req.currentSession ? `s:${req.currentSession.id}` : `ip:${ipKeyGenerator(req.ip ?? '')}`;
 
+/** Signed-in users are counted per account (all their devices), guests per session. */
+const byAccount = (req: Request) =>
+  req.currentSession?.userId ? `u:${req.currentSession.userId}` : bySession(req);
+
 function limiter(
   name: string,
   windowMs: number,
-  limit: number,
-  perSession: boolean,
+  limit: number | ((req: Request) => number),
+  key: 'ip' | 'session' | 'account' | boolean,
 ): RequestHandler {
+  const perKey = key === true ? 'session' : key === false ? 'ip' : key;
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    ...(perSession ? { keyGenerator: bySession } : {}),
+    ...(perKey === 'session' ? { keyGenerator: bySession } : {}),
+    ...(perKey === 'account' ? { keyGenerator: byAccount } : {}),
     handler: (_req, res) => {
       res.status(429).json({
         error: {
@@ -57,6 +71,15 @@ export function createRateLimiters(config: RateLimitConfig) {
     routePlan: [
       limiter('route_plan_ip', HOUR, config.routePlanPerIpHour, false),
       limiter('route_plan_session', HOUR, config.routePlanPerSessionHour, true),
+    ],
+    aiPlan: [
+      limiter('ai_plan_ip', HOUR, config.aiPlanPerIpHour, 'ip'),
+      limiter(
+        'ai_plan_daily',
+        DAY,
+        (req) => (req.currentSession?.userId ? config.aiPlanPerUserDay : config.aiPlanPerGuestDay),
+        'account',
+      ),
     ],
   };
 }

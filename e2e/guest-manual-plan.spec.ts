@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 // Journey: a guest plans a multi-stop trip with the manual planner and confirms it.
 test('guest plans a trip with one stop, sees it on the map, and confirms it', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('tab', { name: 'Plan it myself' }).click();
   await expect(page.getByRole('heading', { name: 'Plan a trip' })).toBeVisible();
   await expect(page.locator('.badge').first()).toHaveText('Guest');
 
@@ -50,6 +51,7 @@ test.describe('when location permission is denied', () => {
 
   test('explains it and offers a typed starting point (FR-04)', async ({ page }) => {
     await page.goto('/');
+    await page.getByRole('tab', { name: 'Plan it myself' }).click();
     await page.getByRole('radio', { name: 'My current location' }).click();
     await expect(page.getByRole('alert')).toContainText('Location permission was denied');
     await expect(page.getByRole('radio', { name: 'Choose a place' })).toHaveAttribute(

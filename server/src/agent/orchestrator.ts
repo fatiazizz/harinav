@@ -4,7 +4,7 @@ import { BudgetExhausted, PlanningBudget } from './budget.js';
 import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
 import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
 import { estimateCostUsd } from './pricing.js';
-import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v1.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v2.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,
@@ -17,6 +17,12 @@ import {
 import { runTool, ToolUsageError, type AgentState, type StepRecord } from './tools.js';
 
 export const MAX_TURNS = 6;
+
+/**
+ * Marks messages written by HariNav's own code. User text only ever appears
+ * escaped inside the untrusted blocks, so it cannot start a message this way.
+ */
+export const BACKEND_PREFIX = 'HARINAV BACKEND:';
 
 /** The conversation so far, kept with the workflow so a retry can resume it. */
 export interface Transcript {
@@ -76,6 +82,12 @@ const FAIL_MESSAGES: Record<string, string> = {
   invalid_model_output:
     'The assistant gave an answer that could not be checked, so it was not used.',
   model_refused: 'The assistant could not help with this request.',
+};
+
+/** Plain words for steps the backend refused so the assistant could correct itself. */
+const USAGE_SUMMARIES: Record<string, string> = {
+  unknown_ref: 'Skipped: it needed a result from an earlier step first',
+  no_current_location: 'Skipped: your current location is not available',
 };
 
 const fail = (code: string, retryable: boolean, message?: string): RunOutcome => ({
@@ -162,13 +174,34 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
 
   // ---------------------------------------------------------------- tool execution
   /** Runs the pending calls. Returns an outcome if the workflow must stop. */
+  /** Refs the model has seen: a call may only use refs returned before its turn. */
+  let seenRefs = new Set<string>();
+  const knownRefs = () =>
+    new Set([...state.places.map((p) => p.ref), ...state.routes.map((r) => r.ref)]);
+
   const executePending = async (): Promise<RunOutcome | null> => {
+    seenRefs = knownRefs();
     const calls = [...transcript.pending];
     const saveCalls = calls.filter((c) => c.function.name === 'save_trip');
     const others = calls.filter((c) => c.function.name !== 'save_trip');
     for (const call of others) {
       const outcome = await executeCall(call);
       if (outcome) return outcome;
+    }
+    // A plan may only use places the model has already seen: save_trip sent together
+    // with searches would pick refs blindly, so it is refused and must come next turn.
+    if (others.length > 0) {
+      for (const call of saveCalls) {
+        const s = step('save_trip');
+        s.status = 'failed';
+        s.error = 'save_too_early';
+        s.summary = 'Refused: the plan came before the search results';
+        answer(call, {
+          error: 'save_too_early',
+          message: 'Read the tool results first, then call save_trip alone in your next turn.',
+        });
+      }
+      return null;
     }
     // Extra proposals are answered first, so none is left open if the first one ends the run.
     for (const extra of saveCalls.slice(1)) {
@@ -244,9 +277,29 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         ? fail('provider_configuration', false)
         : fail('provider_unavailable', true);
 
+  /** Refuses a call that uses a ref returned in the same turn (a guess, not a choice). */
+  const usesUnseenRef = (call: ModelToolCall): boolean => {
+    const refs = call.function.arguments.match(/\b(?:place|route):\d{1,3}\b/g) ?? [];
+    const unseen = refs.find((r) => !seenRefs.has(r));
+    if (!unseen) return false;
+    const s = step(call.function.name);
+    s.status = 'failed';
+    s.error = 'unknown_ref';
+    s.summary = USAGE_SUMMARIES.unknown_ref!;
+    answer(call, {
+      error: 'unknown_ref',
+      message:
+        `${unseen} has not been returned yet, so this call was not run. Never guess refs. ` +
+        'Next: compute_route with stops [] to get a route ref, then search_nearby_places ' +
+        'along that route for each generic stop, then save_trip with the refs it returned.',
+    });
+    return true;
+  };
+
   const executeCall = async (call: ModelToolCall): Promise<RunOutcome | null> => {
     const v = validate(call);
     if (!v) return null;
+    if (usesUnseenRef(call)) return null;
     const name = v.name as Exclude<ToolName, 'save_trip'>;
     const key = `${name}:${JSON.stringify(v.args)}`;
     const s = step(name);
@@ -275,7 +328,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
       s.status = 'failed';
       if (err instanceof ToolUsageError) {
         s.error = err.code;
-        s.summary = 'Could not use this step';
+        s.summary = USAGE_SUMMARIES[err.code] ?? 'Skipped: the assistant adjusted its next step';
         answer(call, { error: err.code, message: err.message });
         await record({ type: 'tool_call', tool: name, success: false, errorCode: err.code });
         return null;
@@ -307,6 +360,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   const executeSave = async (call: ModelToolCall): Promise<RunOutcome | null> => {
     const v = validate(call);
     if (!v) return null;
+    if (usesUnseenRef(call)) return null;
     proposed = v.args as SaveTripArgs;
     const s = step('save_trip');
     const t0 = performance.now();
@@ -331,6 +385,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
       }
       s.summary = 'Plan proposed: waiting for your confirmation';
       answer(call, { status: 'awaiting_user_confirmation' });
+      if (autoNote) result.plan.agent.notes.push(autoNote);
       return { status: 'awaiting_confirmation', plan: result.plan };
     } catch (err) {
       s.ms = Math.round(performance.now() - t0);
@@ -364,6 +419,17 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
       if (err instanceof ProviderError) return providerFailure(err);
       throw err;
     }
+  };
+
+  let autoContinued = false;
+  let autoNote: string | null = null;
+  /** The one candidate a question is about, if it was the only result for the user's words. */
+  const singleMatch = (refs: string[]) => {
+    if (refs.length !== 1) return null;
+    const p = state.places.find((x) => x.ref === refs[0]);
+    if (!p || p.via !== 'geocode' || !p.query) return null;
+    const sameQuery = state.places.filter((x) => x.via === 'geocode' && x.query === p.query);
+    return sameQuery.length === 1 ? p : null;
   };
 
   // ---------------------------------------------------------------- loop
@@ -442,23 +508,38 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         s.summary = 'Refused an answer that did not match the required format';
         transcript.messages.push({
           role: 'user',
-          content:
-            'Your last reply did not match the required JSON format. Reply again using a tool or the JSON format.',
+          content: `${BACKEND_PREFIX} Your last reply did not match the required JSON format. Reply again using a tool or the JSON format.`,
         });
         continue;
       }
       if (final.data.kind === 'cannot_plan') {
         return await finish(fail('cannot_plan', false, final.data.message));
       }
+      // A single verified match is not ambiguous (FR-07): if the model only asks the
+      // user to confirm the one place their own words found, continue with it (once).
+      const single = singleMatch(final.data.candidate_refs);
+      if (single && !autoContinued && turn < MAX_TURNS) {
+        autoContinued = true;
+        autoNote = `Only one place matched “${single.query}”, so it was used without asking.`;
+        const s = step('model_reply');
+        s.status = 'completed';
+        s.summary = `Only one match for “${(single.query ?? '').slice(0, 60)}”: using it`;
+        transcript.messages.push({
+          role: 'user',
+          content: `${BACKEND_PREFIX} ${single.ref} is the only place that matched the user's words, so it is not ambiguous. Use it without asking and continue planning.`,
+        });
+        continue;
+      }
       const candidates = final.data.candidate_refs.flatMap((ref) => {
         const p = state.places.find((x) => x.ref === ref);
         return p ? [{ ref: p.ref, placeId: p.placeId, name: p.name, address: p.address }] : [];
       });
-      return await finish({
-        status: 'awaiting_clarification',
-        question: final.data.message,
-        candidates,
+      // Internal references never reach the user: "place:2" becomes the place's name.
+      const question = final.data.message.replace(/place:\d{1,3}/g, (ref) => {
+        const p = state.places.find((x) => x.ref === ref);
+        return p ? p.name.slice(0, 80) : 'that place';
       });
+      return await finish({ status: 'awaiting_clarification', question, candidates });
     }
     return await finish(fail('turn_limit', true));
   } catch (err) {
