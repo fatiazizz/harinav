@@ -88,7 +88,7 @@ See ARCHITECTURE §7. Summary:
 - Session cookie: `HttpOnly`, `SameSite=Lax`, `Secure` in production. Only a SHA-256 hash of the token is stored.
 - CSRF: requests that change data must carry the app's own `Origin` and be JSON (403/415 otherwise).
 - Rate limits per session and per IP, plus a daily cap on paid Google calls (API.md).
-- Ownership checks on every trip, plan and AI workflow request (other people's resources return 404; tested). Preferences: *planned*.
+- Ownership checks on every trip, plan and AI workflow request, between sessions and between accounts (other people's resources return 404; tested). Preferences: CP6.
 - The database enforces: one owner per trip, one active trip per owner, typed preference values, no route data on ended trips.
 - The app's database role (`harinav_app`) can only read and write rows; it cannot create, alter, drop or truncate tables. This is verified by tests.
 
@@ -155,10 +155,45 @@ evidence for each:
 | No unauthorised save or state change | Only `POST /api/trips` creates a trip, from the user's click; failed or infeasible plans cannot be saved (integration tests) | Integration |
 | No raw GPS to OpenAI | Unit test inspects everything the model saw: no coordinates; distances from the user are banded | Unit |
 | Location denial and revocation respected | Browser tests without permission and with revoked permission (`planner-state`, `search-bias` 6) | Browser (mocked / live) |
-| Guest-session expiry and cleanup | Expired sessions are refused and deleted when presented again (Phase 1 tests). **The hourly clean-up job (NFR-02) is not built yet: planned for CP5.** | Partly done |
+| Guest-session expiry and cleanup | Expired sessions are refused and deleted when presented again (Phase 1 tests); the hourly clean-up job was added at CP5 (§9, integration test) | Integration |
 
-## 7. User deletion controls *(planned)*
+## 7. User deletion controls (CP5)
 
-- Delete one trip, or all history.
-- Delete or disable a preference.
-- Turning off history or memory explains what happens to existing data and offers deletion.
+- **Built:** delete one trip, or all of the caller's trips, in one explicit action (hard delete,
+  DEC-39). Turning history off keeps existing trips, says how many, and offers "Delete all my trips"
+  (DEC-33). Guest trips found after sign-in can be moved (selected ones only) or deleted.
+- **CP6:** delete or disable a preference; turning memory off explains what happens to saved
+  preferences.
+- **Not built:** deleting the account itself. Documented as a limitation.
+
+## 8. Accounts and sessions (CP5)
+
+- Argon2id password hashes (19 MiB, 2 passes, 1 lane; OWASP's recommended minimum). Passwords and
+  hashes are never logged (logger redaction) or returned.
+- Generic login error for unknown emails and wrong passwords; a dummy hash is checked for unknown
+  emails so timing does not reveal registered addresses. Registration does reveal that an address
+  is taken (`409`), the usual trade-off for a clear sign-up message; sign-in attempts are rate
+  limited per IP (30 / hour) and registrations too (10 / hour).
+- New session token at every sign-in (no fixation); a previous signed-in session in that browser is
+  revoked; logout deletes the session row.
+- No email verification and no password reset in this version (DEC-17): an address is not proven
+  to belong to its user. Limitation documented in the README.
+- Privacy switches start OFF and are asked at registration (DEC-32). Signing in or out clears the
+  page's unfinished planning drafts (they are only in memory), so one person's draft is never shown
+  to the next.
+
+## 9. Retention clean-up job (NFR-02, CP5)
+
+`server/src/jobs/cleanup.ts` runs at server start and then every hour. It deletes:
+- expired sessions, and by cascade everything a guest session owns (trips, planning workflows) and
+  a signed-in session's history-OFF trips and workflows;
+- ended trips that are not kept in history (safety net for DEC-33);
+- location samples older than 24 hours (safety net);
+- evaluation events older than 30 days.
+
+It never deletes history-ON trips, preferences or the daily usage counters (cost records). Each
+step is a single statement, safe to repeat; the log records counts only. Verified by an
+integration test. On 2026-12-20 the development database had no expired sessions, and the first
+run deleted nothing. **Owner's guest trips in the development database** are guest data like any
+other: they are removed when their guest session expires (24 h idle, 7 days at most), as approved
+in DEC-15. Trips kept in an account with history ON are not affected.

@@ -267,6 +267,19 @@ review. Kinds: **Defect** (confirmed bug), **Decision** (accepted business behav
 | Live evaluation (OpenAI, fixture maps) | gpt-5.4-mini, prompt `trip-planner@3`, 6 scenarios × 3 (adds `no_exact_match` and `trip_duration`) | **18/18** after one prompt fix (first run 17/18; MODEL_SELECTION §9) |
 | Browser, full suite | `npm run e2e`: 8 mocked planner-state tests, 8 live manual-planner and search tests, 2 live AI journeys | **18 passed** |
 
+### 2026-12-20 — Phase 4 (CP5): accounts, sessions, history, guest migration, clean-up
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated (real PostgreSQL, fake maps) | `npm test`: all earlier suites plus `test/integration/accounts.test.ts` (23 tests). Registration with explicit privacy choices, Argon2id hash format, new session token at sign-in, duplicate email in any case, one generic login error, logout revocation and cookie replay, previous session revoked at sign-in, login rate limit; user B cannot read, change or delete user A's trips; history ON kept across logout/login; history OFF removed at logout and at trip end; ended history-ON trip keeps no route data or coordinates; turning history OFF deletes nothing and reports the count; delete one / delete all (only the caller's, confirmation required); lifecycle transitions and one active trip; guest migration (nothing without consent, selected only, same IDs, no preferences, history setting followed, discard, foreign trips refused, active-trip choice, empty guest session removed); hourly clean-up (expired guest session with its trips and workflows, old samples, old events; history kept; second run changes nothing) | **212 passed** (14 files) |
+| Browser (no provider calls) | `e2e/accounts.spec.ts`: register with both privacy switches OFF by default → sign out → wrong password (generic message) → sign in; history switch with the "kept trips" explanation; guest-trips dialog with nothing preselected and only the selected trip sent | **3 passed** |
+| Browser (regression) | `planner-state` (8, mocked), `guest-manual-plan` (2, live Google), `search-bias` (6, live Google autocomplete) | **16 passed** |
+| Not run | Live AI journeys (`ai-plan.spec.ts`): CP5 does not change AI planning; skipped to save allowance | — |
+| Bug found and fixed | Privacy switches waited for the server before changing (looked frozen); now they change at once and revert on error | Browser test |
+
+Browser test accounts are created in the development database with unique `@example.test`
+addresses; they never mix with the owner's accounts and can be identified by that domain.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.
@@ -274,4 +287,8 @@ review. Kinds: **Defect** (confirmed bug), **Decision** (accepted business behav
 - Browser (e2e) tests and the API checks run against the development database but in **their own
   guest sessions**, so their trips never appear in the owner's browser session. They expire with
   those sessions (24 h idle). No trip created by the owner has been deleted.
+- From CP5, browser tests also create accounts in the development database, always with unique
+  `e2e-…@example.test` addresses, so they cannot collide with the owner's future accounts.
+- The development and test databases share HariNav's daily usage counters only in development:
+  live browser tests count against the same daily caps as the owner's own testing.
 

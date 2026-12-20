@@ -185,6 +185,14 @@ Tested with user-text attacks and a place-description fixture (AR-10, FR-32).
 
 `FAULT_INJECT=compute_route:once` (test and development only; off by default; refused when `NODE_ENV=production`) makes the next `compute_route` call fail once. It is used by integration tests and, if wanted, the demo. It has no UI.
 
+### 4.6 Accounts, history and retention: as built (CP5)
+
+- **Modules:** `server/src/modules/auth/` (`passwords.ts` Argon2id, `userRepository.ts`, `guestMigration.ts`, `authRoutes.ts` with `/auth/*` and `/account/*`), trip deletion and lifecycle in `modules/trips/`, and the hourly job in `server/src/jobs/cleanup.ts`.
+- **Sessions:** sign-in creates a new `authenticated` session row and cookie (no fixation) and revokes a previous signed-in session in that browser. A guest session that still holds trips is kept behind a second cookie (`harinav_guest`) only for the consent step; an empty one is deleted. Logout deletes the session row; the cascade removes its history-OFF trips and workflows.
+- **Guest migration (DEC-18):** selected trips only, ownership reassigned in one transaction, following the account's history setting; then the guest session is deleted with everything left in it. An active-trip clash is resolved by the user's explicit choice.
+- **Lifecycle (FR-13):** `transitionTrip` allows only `planned → active → completed` and `planned/active → cancelled`, under a row lock; the partial unique index enforces one active trip per owner. When a trip ends, the migration-002 triggers clear operational data; a trip not kept in history is then deleted in the same transaction (DEC-33). CP7's navigation extends `start`.
+- **Client:** account controls in the header; `AuthForm` (registration asks for both privacy choices, both unchecked), `GuestTripsDialog` (nothing preselected), `PrivacyPanel`, delete buttons in "Your trips". Signing in or out resets the shared planner store.
+
 ## 5. Capability D: preference resolution
 
 - **Allowlist (DEC-35):**

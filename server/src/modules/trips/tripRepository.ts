@@ -222,3 +222,97 @@ export async function listTrips(session: CurrentSession) {
     return summary;
   });
 }
+
+// ---------------------------------------------------------------- deletion (FR-15, DEC-39)
+
+/** Hard deletes one of the caller's trips (stops and live data go with it). */
+export async function deleteTrip(session: CurrentSession, tripId: string): Promise<boolean> {
+  const { rowCount } = await pool.query(`DELETE FROM trips t WHERE t.id = $3 AND ${OWNED_BY}`, [
+    session.id,
+    session.userId,
+    tripId,
+  ]);
+  return (rowCount ?? 0) > 0;
+}
+
+/** Hard deletes all of the caller's trips, and nobody else's. */
+export async function deleteAllTrips(session: CurrentSession): Promise<number> {
+  const { rowCount } = await pool.query(`DELETE FROM trips t WHERE ${OWNED_BY}`, [
+    session.id,
+    session.userId,
+  ]);
+  return rowCount ?? 0;
+}
+
+// ---------------------------------------------------------------- lifecycle (FR-13)
+
+export type TripAction = 'start' | 'complete' | 'cancel';
+
+const TRANSITIONS: Record<TripAction, { from: string[]; to: string; stamp: string }> = {
+  start: { from: ['planned'], to: 'active', stamp: 'started_at' },
+  complete: { from: ['active'], to: 'completed', stamp: 'completed_at' },
+  cancel: { from: ['planned', 'active'], to: 'cancelled', stamp: 'cancelled_at' },
+};
+
+/**
+ * Moves a trip along planned → active → completed, or planned/active → cancelled.
+ * Anything else is refused and the trip is unchanged. At most one active trip
+ * per owner (database index). When a trip ends, the database clears its route
+ * data, coordinates and live state (migration 002); a trip that is not kept in
+ * history (guest, or history OFF) is then deleted (DEC-33). The answer still
+ * carries the final summary.
+ */
+export async function transitionTrip(
+  session: CurrentSession,
+  tripId: string,
+  action: TripAction,
+): Promise<{ trip: TripDto; kept: boolean }> {
+  const rule = TRANSITIONS[action];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<{ id: string; status: string; retain_in_history: boolean }>(
+      `SELECT t.id, t.status, t.retain_in_history FROM trips t
+        WHERE t.id = $3 AND ${OWNED_BY} FOR UPDATE`,
+      [session.id, session.userId, tripId],
+    );
+    const row = rows[0];
+    if (!row) throw new AppError(404, 'not_found', 'Trip not found.');
+    if (!rule.from.includes(row.status)) {
+      throw new AppError(
+        409,
+        'invalid_transition',
+        `A ${row.status} trip cannot be ${action === 'start' ? 'started' : action === 'complete' ? 'completed' : 'cancelled'}.`,
+      );
+    }
+    try {
+      await client.query(
+        `UPDATE trips SET status = $2, ${rule.stamp} = now(), updated_at = now() WHERE id = $1`,
+        [tripId, rule.to],
+      );
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        throw new AppError(
+          409,
+          'active_trip_exists',
+          'Another trip is already in progress. End it before starting this one.',
+        );
+      }
+      throw err;
+    }
+    const ended = rule.to === 'completed' || rule.to === 'cancelled';
+    const { rows: after } = await client.query<TripRow>('SELECT * FROM trips WHERE id = $1', [
+      tripId,
+    ]);
+    const trip = toDto(after[0]!, await loadStops(client, tripId));
+    const kept = !ended || row.retain_in_history;
+    if (!kept) await client.query('DELETE FROM trips WHERE id = $1', [tripId]);
+    await client.query('COMMIT');
+    return { trip, kept };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}

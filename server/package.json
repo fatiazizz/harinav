@@ -14,6 +14,7 @@
     "test:live": "vitest run --config vitest.live.config.ts --silent=false"
   },
   "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",

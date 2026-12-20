@@ -42,6 +42,15 @@ export const apiPost = <T>(path: string, data: unknown) =>
     body: JSON.stringify(data),
   });
 
+export const apiPatch = <T>(path: string, data: unknown) =>
+  request<T>(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+
+export const apiDelete = <T>(path: string) => request<T>(path, { method: 'DELETE' });
+
 // ---------------------------------------------------------------- types
 export interface HealthResponse {
   status: 'ok' | 'degraded';
@@ -49,10 +58,27 @@ export interface HealthResponse {
   providers: { googleMaps: 'configured' | 'missing'; openai: 'configured' | 'missing' };
 }
 
+export interface PrivacySettings {
+  saveTripHistory: boolean;
+  savePreferences: boolean;
+}
+
 export interface SessionResponse {
   sessionType: 'guest' | 'authenticated';
   expiresAt: string;
-  user: null | { id: string; email: string };
+  user: null | { email: string };
+  privacy: PrivacySettings | null;
+  /** Guest trips from before sign-in are waiting for the user's decision (DEC-18). */
+  guestTripsPending: boolean;
+}
+
+export interface GuestTrip {
+  id: string;
+  status: 'planned' | 'active';
+  originLabel: string;
+  destinationLabel: string;
+  createdAt: string;
+  stops: number;
 }
 
 export interface LatLng {

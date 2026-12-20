@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { checkDatabase } from '../../db/pool.js';
-import { ensureSession } from '../../middleware/session.js';
+import { ensureSession, pendingGuestSession } from '../../middleware/session.js';
+import { guestHasTrips } from '../auth/guestMigration.js';
+import { findUserById, getPrivacy } from '../auth/userRepository.js';
 
 export const systemRouter = Router();
 
@@ -19,11 +21,16 @@ systemRouter.get('/health', async (_req, res) => {
 });
 
 // Returns the caller's session, creating a guest session if there is none (FR-01).
-systemRouter.get('/session', ensureSession, (req, res) => {
+// For a signed-in user it also says whether guest trips are waiting for a decision (DEC-18).
+systemRouter.get('/session', ensureSession, async (req, res) => {
   const session = req.currentSession!;
+  const user = session.userId ? await findUserById(session.userId) : null;
+  const guestId = user ? await pendingGuestSession(req, res) : null;
   res.json({
     sessionType: session.type,
     expiresAt: session.expiresAt.toISOString(),
-    user: null, // filled in once authentication exists (Phase 4)
+    user: user ? { email: user.email } : null,
+    privacy: user ? await getPrivacy(user.id) : null,
+    guestTripsPending: guestId ? await guestHasTrips(guestId) : false,
   });
 });

@@ -16,6 +16,9 @@ export interface RateLimitConfig {
   aiPlanPerIpHour: number;
   aiPlanPerGuestDay: number;
   aiPlanPerUserDay: number;
+  /** Sign-in attempts (slows down password guessing). */
+  loginPerIpHour: number;
+  registerPerIpHour: number;
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
@@ -26,6 +29,8 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   aiPlanPerIpHour: 30,
   aiPlanPerGuestDay: 20,
   aiPlanPerUserDay: 60,
+  loginPerIpHour: 30,
+  registerPerIpHour: 10,
 };
 const DAY = 24 * HOUR;
 
@@ -64,6 +69,8 @@ function limiter(
 
 export function createRateLimiters(config: RateLimitConfig) {
   return {
+    login: [limiter('login_ip', HOUR, config.loginPerIpHour, 'ip')],
+    register: [limiter('register_ip', HOUR, config.registerPerIpHour, 'ip')],
     autocomplete: [
       limiter('autocomplete_ip', HOUR, config.autocompletePerIpHour, false),
       limiter('autocomplete_session', HOUR, config.autocompletePerSessionHour, true),

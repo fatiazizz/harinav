@@ -11,6 +11,7 @@ import {
   type RateLimitConfig,
 } from './middleware/rateLimits.js';
 import { loadSession } from './middleware/session.js';
+import { authRouter } from './modules/auth/authRoutes.js';
 import { planningRouter } from './modules/planning/planningRoutes.js';
 import { systemRouter } from './modules/system/systemRoutes.js';
 import { tripRouter } from './modules/trips/tripRoutes.js';
@@ -46,6 +47,7 @@ export function createApp(options: AppOptions = {}) {
   app.use('/api', loadSession);
   app.use('/api', requireSameOrigin);
   app.use('/api', systemRouter);
+  app.use('/api', authRouter({ login: limits.login, register: limits.register }));
   app.use('/api', planningRouter(limits));
   app.use('/api', workflowRouter(limits));
   app.use('/api', tripRouter);

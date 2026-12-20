@@ -31,12 +31,22 @@ they are built. Summary of the full design: ARCHITECTURE §8. Requirement AR-05.
 
 - Every visitor gets a session in an `HttpOnly`, `SameSite=Lax` cookie (`harinav_sid`, `Secure` in
   production) holding a random 256-bit token. The database stores only its SHA-256 hash.
-- Guests: 24 h of inactivity, 7 days at most. Registered users (Phase 4): 7-day rolling session.
+- Guests: 24 h of inactivity, 7 days at most. Registered users: 7-day rolling session.
+- **Accounts (CP5):** email and password. Passwords are hashed with Argon2id (19 MiB, 2 passes,
+  1 lane, random salt). **No email verification:** an account is active as soon as it is
+  registered (DEC-17), so an address is not proven to belong to the user. No password reset.
+- Signing in or registering always issues a **new** session token (no session fixation) and
+  revokes a previous signed-in session in that browser. **Logout deletes the session row**, so the
+  old cookie stops working at once, and history-OFF trips and planning drafts of that session go
+  with it.
+- After sign-in, a guest session that holds trips stays reachable through a second cookie,
+  `harinav_guest` (same protections), only so the user can decide which trips to move (DEC-18).
+  It never signs anyone in. An empty guest session is deleted at sign-in.
 - **CSRF protection:** every `POST`/`PATCH`/`DELETE` must carry an `Origin` header equal to the app's
   origin (`APP_ORIGIN`, default `http://localhost:5173`) and, if it has a body, be
   `Content-Type: application/json`. Otherwise 403 / 415.
-- Ownership: a trip or plan is visible only to the session (or, later, the account) that created
-  it. Anything else returns 404, so IDs cannot be probed.
+- Ownership: a trip or plan is visible only to the session or account that created it. Anything
+  else returns 404, so IDs cannot be probed.
 
 ## Rate limits
 
@@ -46,6 +56,9 @@ they are built. Summary of the full design: ARCHITECTURE §8. Requirement AR-05.
 | `POST /api/trips/plan/manual` | 60 / hour | 120 / hour |
 | AI planning: `POST /api/trips/plan`, `/clarify`, `/retry` (each starts a model run) | 20 / day per guest session, 60 / day per account | 30 / hour |
 | `POST /api/workflows/:id/adjust` | shares the 60 / hour route-plan limit | 120 / hour |
+
+| `POST /api/auth/login` | — | 30 / hour |
+| `POST /api/auth/register` | — | 10 / hour |
 
 Also: one AI planning run at a time per session (`409 planning_in_progress`).
 
@@ -375,3 +388,80 @@ The caller's trips, newest first (summary fields only, no route data).
 
 After a trip ends, `plan` is `null`, `displayName` is `null`, and history shows the user's labels
 plus `measuredDistanceMeters` with `distanceQuality` = `approximate` or `incomplete` (DEC-44).
+
+### `DELETE /api/trips/:id` — delete one trip (FR-15, DEC-39)
+
+Hard delete: the trip, its stops and any live data are removed. `204`; `404` if the trip is not the
+caller's (it is never revealed whether it exists).
+
+### `DELETE /api/trips?all=true` — delete all of the caller's trips
+
+One explicit action; `?all=true` is required (`400 confirmation_required` otherwise). Removes only
+the caller's trips (their account's, or their guest session's). `{ "deleted": 3 }`.
+
+### `POST /api/trips/:id/start` · `/complete` · `/cancel` — trip lifecycle (FR-13)
+
+Allowed: `planned → active → completed`, and `planned`/`active` → `cancelled`. Anything else:
+`409 invalid_transition`, and the trip is unchanged. A second active trip for the same owner:
+`409 active_trip_exists`. Answer: `{ "trip": {…}, "kept": true|false }`.
+
+When a trip ends, the database clears its route data, stop coordinates, Google names and live
+state (migration 002). A trip that is not kept in history (a guest trip, or history OFF) is then
+deleted, and `kept` is `false`; the answer still carries the final summary. Live navigation (CP7)
+builds on `start`.
+
+## Accounts
+
+### `POST /api/auth/register`
+
+```json
+{ "email": "ana@example.com", "password": "at least 10 characters",
+  "saveTripHistory": false, "savePreferences": false }
+```
+
+Both privacy choices are **required** and the app's form starts with both OFF (DEC-32). `201` with
+`{ user: { email }, privacy }`, and the browser is signed in. `400` for an invalid email or a
+password shorter than 10 or longer than 128 characters. `409 email_unavailable` if the email is
+already registered (in any letter case); the message suggests signing in.
+
+### `POST /api/auth/login`
+
+`{ "email": "…", "password": "…" }` → `200` `{ user, privacy }`. A wrong password and an unknown
+email get the same `401 invalid_credentials` ("The email or password is not correct.") and take
+about as long.
+
+### `POST /api/auth/logout`
+
+`204`. Deletes the session (DEC-16).
+
+### `GET /api/session`
+
+`{ sessionType, expiresAt, user: { email } | null, privacy | null, guestTripsPending }`.
+`guestTripsPending` is `true` when trips made as a guest in this browser are waiting for the user's
+decision.
+
+### `GET /api/account/privacy` · `PATCH /api/account/privacy`
+
+Signed-in users only (`401 not_signed_in` otherwise). `PATCH` takes `saveTripHistory` and/or
+`savePreferences`. Answer: `{ privacy, keptTrips }`. Turning history OFF **deletes nothing**: trips
+already kept stay until the user deletes them, and `keptTrips` says how many there are, so the app
+can explain this and offer "Delete all my trips" (DEC-33). The setting applies to trips confirmed
+from then on.
+
+### Guest trips after sign-in (FR-03, DEC-18)
+
+- `GET /api/account/guest-trips` → `{ trips: [{ id, status, originLabel, destinationLabel,
+  createdAt, stops }] }`: the planned or active trips of this browser's previous guest session.
+- `POST /api/account/guest-trips/migrate` `{ tripIds: [...], activeTripChoice?: "account" | "guest" }`:
+  moves **only the selected trips**, in one transaction, by changing their owner (no copies; the
+  IDs stay the same). They follow the account's history setting. Everything else in the guest
+  session (unselected trips, planning drafts) is then deleted with it. Preferences are never moved.
+  `422 invalid_selection` if a trip is not in this browser's guest session; `404 no_guest_trips`
+  if there is nothing to move. If both the account and the guest session have an active trip:
+  `409 active_trip_conflict` until the user chooses which stays active (the other is cancelled).
+- `POST /api/account/guest-trips/discard`: the user chose not to keep them; the guest session and
+  all it holds are deleted. `204`.
+
+If the user decides later, the guest session simply expires (24 h idle, 7 days at most) and the
+hourly clean-up removes it.
+

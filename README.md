@@ -106,7 +106,12 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
 
 ## Known limitations (so far)
 
-- Accounts are active immediately after registration; email verification is optional scope.
+- Accounts are active immediately after registration: email addresses are not verified, and there
+  is no password reset or account deletion in this version (DEC-17).
+- Unfinished planning drafts live only in the open page: a reload, signing in or signing out starts
+  them again (saved trips are not affected).
+- Guest trips you do not move to your account when you sign in are deleted with the guest session
+  (24 h idle, 7 days at most).
 - Background location tracking is not reliable in a web app (foreground only).
 - Trip history keeps **what you typed** for each place (plus Google's place ID), not Google's place
   name, because Google's terms do not allow storing names (DEC-44).

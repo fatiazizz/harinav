@@ -499,3 +499,53 @@ button.link {
   margin: 0;
   padding-left: 1.2rem;
 }
+
+/* ---------------------------------------------------------------- account (CP5) */
+.auth-form form,
+.privacy-panel {
+  display: grid;
+  gap: 0.6rem;
+}
+.auth-form label {
+  display: grid;
+  gap: 0.2rem;
+}
+.auth-form,
+.privacy-panel,
+.dialog {
+  border: 1px solid #d9e2ec;
+  border-radius: 8px;
+  padding: 0.8rem;
+  margin-bottom: 1rem;
+  background: #fff;
+}
+.dialog {
+  border-color: #c9a227;
+  background: #fffdf5;
+}
+label.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+.privacy-choices {
+  display: grid;
+  gap: 0.5rem;
+}
+.guest-trips {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.notice {
+  background: #f0f4f8;
+  border-radius: 6px;
+  padding: 0.6rem;
+}
+.topbar__status {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
