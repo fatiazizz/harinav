@@ -21,9 +21,14 @@ Sections marked *(planned)* describe approved design that is not implemented yet
 
 ## 2. Google Maps Platform storage terms (checked 2026-12-20)
 
-Sources:
-- Google Maps Platform Service Specific Terms (page last updated 16 Dec 2026), sections A.3, B.6, B.15, B.20
-- Policy pages for Places API, Geocoding API and Routes API
+Official sources (read 2026-12-20):
+- Google Maps Platform Service Specific Terms, <https://cloud.google.com/maps-platform/terms/maps-service-terms> (page last updated 16 Dec 2026): §A.3 (non-EEA terms), §B.6 Geocoding API, §B.15 Places API (New), §B.20 Routes API
+- Google Maps Platform Terms of Service, <https://cloud.google.com/maps-platform/terms> (§3.2.3: no caching or storing except as the Service Specific Terms allow)
+- Places API policies, <https://developers.google.com/maps/documentation/places/web-service/policies> (place IDs exempt from caching limits; attribution)
+- Geocoding API policies, <https://developers.google.com/maps/documentation/geocoding/policies>
+- Routes API policies, <https://developers.google.com/maps/documentation/routes/policies>
+
+Re-check these pages before the final review on 2026-12-22; terms can change.
 
 The terms that apply to us are for non-EEA billing addresses.
 
@@ -38,7 +43,17 @@ The terms that apply to us are for non-EEA billing addresses.
 
 **Interpretation and remaining risk.** Planning workflows and active trips briefly hold Google content (names, route lines) in the database so that planning, recovery and navigation work. It is kept per user, used only for that user's trip, and deleted when the trip ends or the session expires (at most 7 days for guests). We treat this as operational use rather than building a cache, and record it here as a known risk.
 
-**Consequence for FR-14 (pending owner approval at CP1):** trip history cannot keep Google's estimated distance and duration. Proposed replacement: history shows our *own* measurements instead (actual trip time from start and end timestamps, and approximate distance driven from the user's own location updates), plus planned stop time. Google estimates are shown only while a trip is planned or active.
+**Consequence for FR-14 (approved by the owner at CP1, DEC-44):** trip history cannot keep Google's estimated distance and duration. History shows our *own* measurements instead: actual trip time (start and end timestamps), approximate distance travelled (summed from the user's own location updates and labelled *approximate*, or *incomplete* when there were gaps), and planned stop time. Google estimates are shown only while a trip is planned or active, labelled as estimates.
+
+### 2.1 What is stored at each stage
+
+| Stage | Google content held | Location data held | Enforced by |
+|---|---|---|---|
+| Planning (workflow) | Place names/addresses, coordinates and route summaries inside `workflow_states` for this user's request | None stored (the GPS origin is sent once for routing) | Deleted with the session (guest ≤ 7 days) |
+| Trip planned or active | `trips.route_data` (route line, distance, duration), `active_trip_state.current_route`, stop coordinates | `location_samples`: last 3 updates; one running distance total | Operational use for that user's trip only |
+| Trip completed or cancelled | Only `place_id` | None; only one measured distance number and its quality label | **Database triggers (migration 002)** clear route data and stop coordinates and delete live state and samples in the same transaction as the status change; a CHECK refuses route data on ended trips. Tested. |
+| History OFF | Nothing kept | Nothing kept | The trip is deleted when it ends or the session ends (DEC-33) |
+| History deleted by the user | Nothing kept | Nothing kept | Hard delete with cascade (DEC-39) |
 
 ## 3. Retention
 

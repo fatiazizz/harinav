@@ -148,3 +148,96 @@ describe('least-privilege database role (AR-15)', () => {
     await expect(pool.query('ALTER TABLE trips ADD COLUMN x int')).rejects.toThrow(/must be owner/);
   });
 });
+
+describe('end-of-trip clean-up and history measurements (DEC-44, migration 002)', () => {
+  async function activeTripWithLiveData() {
+    const userId = await createUser();
+    const { rows } = await insertTrip(
+      'user_id, status, started_at, retain_in_history, route_data',
+      [userId, 'active', new Date(), true, { polyline: 'abc', distanceMeters: 5000 }],
+    );
+    const tripId = rows[0]!.id as string;
+    await pool.query(
+      `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, label, latitude, longitude)
+       VALUES ($1, 0, 'origin', 'Current location', 47.56, -52.71)`,
+      [tripId],
+    );
+    await pool.query(
+      `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label)
+       VALUES ($1, 1, 'destination', 'ChIJ-test', 'Signal Hill')`,
+      [tripId],
+    );
+    await pool.query(
+      `INSERT INTO active_trip_state (trip_id, current_route, measured_distance_m)
+       VALUES ($1, '{}', 4321.5)`,
+      [tripId],
+    );
+    await pool.query(
+      `INSERT INTO location_samples (trip_id, latitude, longitude) VALUES ($1, 47.56, -52.71)`,
+      [tripId],
+    );
+    return tripId;
+  }
+
+  const count = async (sql: string, tripId: string) =>
+    Number((await pool.query(sql, [tripId])).rows[0].n);
+
+  for (const end of ['completed', 'cancelled'] as const) {
+    it(`removes route data, coordinates, live state and samples when a trip is ${end}`, async () => {
+      const tripId = await activeTripWithLiveData();
+      await pool.query(
+        `UPDATE trips SET status = $2, ${end}_at = now(),
+                measured_distance_m = 4322, distance_quality = 'approximate'
+          WHERE id = $1`,
+        [tripId, end],
+      );
+      const trip = (await pool.query('SELECT * FROM trips WHERE id = $1', [tripId])).rows[0];
+      expect(trip.route_data).toBeNull();
+      expect(trip.measured_distance_m).toBe(4322);
+      expect(trip.distance_quality).toBe('approximate');
+      expect(
+        await count(
+          'SELECT count(*) n FROM trip_stops WHERE trip_id = $1 AND latitude IS NOT NULL',
+          tripId,
+        ),
+      ).toBe(0);
+      expect(
+        await count('SELECT count(*) n FROM active_trip_state WHERE trip_id = $1', tripId),
+      ).toBe(0);
+      expect(
+        await count('SELECT count(*) n FROM location_samples WHERE trip_id = $1', tripId),
+      ).toBe(0);
+      // Place IDs and the user's own labels remain for history.
+      const stops = await pool.query(
+        'SELECT place_id, label FROM trip_stops WHERE trip_id = $1 ORDER BY sequence_order',
+        [tripId],
+      );
+      expect(stops.rows).toEqual([
+        { place_id: null, label: 'Current location' },
+        { place_id: 'ChIJ-test', label: 'Signal Hill' },
+      ]);
+    });
+  }
+
+  it('refuses a measured distance on a trip that has not ended, or without a quality label', async () => {
+    const userId = await createUser();
+    await expect(
+      insertTrip('user_id, measured_distance_m, distance_quality', [userId, 100, 'approximate']),
+    ).rejects.toThrow(/trips_distance_only_when_ended/);
+    await expect(
+      insertTrip('user_id, status, started_at, completed_at, measured_distance_m', [
+        userId,
+        'completed',
+        new Date(),
+        new Date(),
+        100,
+      ]),
+    ).rejects.toThrow(/trips_distance_pair/);
+    await expect(
+      insertTrip(
+        'user_id, status, started_at, completed_at, measured_distance_m, distance_quality',
+        [userId, 'completed', new Date(), new Date(), 100, 'exact'],
+      ),
+    ).rejects.toThrow(/check constraint/);
+  });
+});
