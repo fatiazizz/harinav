@@ -4,10 +4,23 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { logger } from './lib/logger.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { requireSameOrigin } from './middleware/originCheck.js';
+import {
+  createRateLimiters,
+  DEFAULT_RATE_LIMITS,
+  type RateLimitConfig,
+} from './middleware/rateLimits.js';
 import { loadSession } from './middleware/session.js';
+import { planningRouter } from './modules/planning/planningRoutes.js';
 import { systemRouter } from './modules/system/systemRoutes.js';
+import { tripRouter } from './modules/trips/tripRoutes.js';
 
-export function createApp() {
+export interface AppOptions {
+  rateLimits?: Partial<RateLimitConfig>;
+}
+
+export function createApp(options: AppOptions = {}) {
+  const limits = createRateLimiters({ ...DEFAULT_RATE_LIMITS, ...options.rateLimits });
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -30,7 +43,10 @@ export function createApp() {
   );
 
   app.use('/api', loadSession);
+  app.use('/api', requireSameOrigin);
   app.use('/api', systemRouter);
+  app.use('/api', planningRouter(limits));
+  app.use('/api', tripRouter);
 
   app.use(notFound);
   app.use(errorHandler);

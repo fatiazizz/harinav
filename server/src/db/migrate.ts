@@ -67,6 +67,12 @@ export async function resetTestDatabase(): Promise<void> {
     await client.query(`DO $$ DECLARE t record; BEGIN
       FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
         EXECUTE format('DROP TABLE IF EXISTS public.%I CASCADE', t.tablename);
+      END LOOP;
+      -- Trigger functions created by migrations (owned by the migrator).
+      FOR t IN SELECT p.oid::regprocedure AS sig FROM pg_proc p
+                 JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) = current_user LOOP
+        EXECUTE format('DROP FUNCTION IF EXISTS %s CASCADE', t.sig);
       END LOOP; END $$;`);
   } finally {
     await client.end();

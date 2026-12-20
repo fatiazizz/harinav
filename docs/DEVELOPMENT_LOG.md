@@ -27,3 +27,11 @@ and which AI tools were used). It is kept up to date at every checkpoint.
 | Claude | CP1 verification: keys present (checked without printing values); env files ignored and untracked; repo-local git identity set to the owner's GitHub noreply address and the commit author corrected; repo-local `gh` credential helper (global git config unchanged); full history scan for secrets and confidential files; created the private repo and pushed; first CI run passed. Live checks: OpenAI model list (no tokens used), one call each to Geocoding, Places (New) and Routes. Added migration 002 (end-of-trip clean-up triggers, history measurements) and its tests. |
 
 **System change note.** Installing `postgresql@17` with Homebrew also upgraded the shared Homebrew library `libunistring` from 1.4.2 to 1.5 (a Unicode text library used by other Homebrew tools such as `wget`). It is a minor-version upgrade of a Homebrew package, not a macOS system file. To inspect: `brew info libunistring`.
+
+## 2026-12-20 — Phase 1 (maps and manual planner) → CP2
+
+| Who | What |
+|---|---|
+| Claude | Google Maps adapter (autocomplete, text search incl. along a route, traffic-aware routes with fallback; time limits, one retry, daily cap, response validation); manual planner API (plan → confirm), trip read endpoints, CSRF origin check, rate limits; migration 003 (Google names operational only); map, location and planner screens; unit, integration, live-provider and two browser (Playwright) tests; API.md and TEST_REPORT.md. Installed `express-rate-limit`, `@vis.gl/react-google-maps`, `@types/google.maps`, `@playwright/test` and Playwright's Chromium (in `~/Library/Caches/ms-playwright`). |
+| Owner | *(to record after review)* |
+

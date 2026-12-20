@@ -1,0 +1,309 @@
+import { z } from 'zod';
+import { ProviderError } from './providerErrors.js';
+import type {
+  AutocompleteSuggestion,
+  CallOptions,
+  LatLng,
+  MapsProvider,
+  PlaceCandidate,
+  RouteResult,
+  Waypoint,
+} from './types.js';
+import type { DailyUsageGuard } from './usageGuard.js';
+
+const PLACES_BASE = 'https://places.googleapis.com/v1';
+const ROUTES_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
+const DEFAULT_TIMEOUT_MS = 6000;
+/** Do not start an attempt with less time than this left. */
+const MIN_ATTEMPT_MS = 400;
+const BIAS_RADIUS_M = 50_000;
+
+// Field masks: Google bills by the fields requested, so ask only for what is used.
+const AUTOCOMPLETE_MASK =
+  'suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat';
+const SEARCH_MASK =
+  'places.id,places.displayName,places.formattedAddress,places.location,places.types';
+const ROUTE_MASK = [
+  'routes.distanceMeters',
+  'routes.duration',
+  'routes.polyline.encodedPolyline',
+  'routes.legs.distanceMeters',
+  'routes.legs.duration',
+  'routes.legs.startLocation',
+  'routes.legs.endLocation',
+].join(',');
+
+// ---------------------------------------------------------------- response validation
+// Provider output is validated like any other untrusted input.
+const LatLngSchema = z.object({ latitude: z.number(), longitude: z.number() });
+const Duration = z.string().regex(/^\d+(\.\d+)?s$/);
+
+const AutocompleteResponse = z.object({
+  suggestions: z
+    .array(
+      z.object({
+        placePrediction: z
+          .object({
+            placeId: z.string(),
+            structuredFormat: z
+              .object({
+                mainText: z.object({ text: z.string() }).optional(),
+                secondaryText: z.object({ text: z.string() }).optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+});
+
+const SearchResponse = z.object({
+  places: z
+    .array(
+      z.object({
+        id: z.string(),
+        displayName: z.object({ text: z.string() }).optional(),
+        formattedAddress: z.string().optional(),
+        location: LatLngSchema,
+        types: z.array(z.string()).optional(),
+        currentOpeningHours: z.object({ openNow: z.boolean().optional() }).optional(),
+      }),
+    )
+    .optional(),
+});
+
+const RoutesResponse = z.object({
+  routes: z
+    .array(
+      z.object({
+        distanceMeters: z.number().optional(),
+        duration: Duration,
+        polyline: z.object({ encodedPolyline: z.string() }),
+        legs: z.array(
+          z.object({
+            distanceMeters: z.number().optional(),
+            duration: Duration,
+            startLocation: z.object({ latLng: LatLngSchema }),
+            endLocation: z.object({ latLng: LatLngSchema }),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+});
+
+const ErrorBody = z.object({
+  error: z.object({ status: z.string().optional(), message: z.string().optional() }),
+});
+
+const seconds = (d: string) => Math.round(parseFloat(d));
+const toLatLng = (p: { latitude: number; longitude: number }): LatLng => ({
+  lat: p.latitude,
+  lng: p.longitude,
+});
+const circle = (p: LatLng) => ({
+  circle: { center: { latitude: p.lat, longitude: p.lng }, radius: BIAS_RADIUS_M },
+});
+const waypoint = (w: Waypoint) =>
+  'placeId' in w
+    ? { placeId: w.placeId }
+    : { location: { latLng: { latitude: w.location.lat, longitude: w.location.lng } } };
+
+type FetchFn = typeof fetch;
+
+export class GoogleMapsProvider implements MapsProvider {
+  constructor(
+    private readonly apiKey: string,
+    private readonly guard: DailyUsageGuard,
+    private readonly fetchImpl: FetchFn = fetch,
+  ) {}
+
+  async autocomplete(
+    input: { text: string; sessionToken?: string; bias?: LatLng },
+    opts?: CallOptions,
+  ): Promise<AutocompleteSuggestion[]> {
+    const body = {
+      input: input.text,
+      ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
+      ...(input.bias ? { locationBias: circle(input.bias) } : {}),
+    };
+    const json = await this.post(
+      `${PLACES_BASE}/places:autocomplete`,
+      AUTOCOMPLETE_MASK,
+      body,
+      opts,
+    );
+    const parsed = this.parse(AutocompleteResponse, json);
+    return (parsed.suggestions ?? [])
+      .flatMap((s) => (s.placePrediction ? [s.placePrediction] : []))
+      .slice(0, 5)
+      .map((p) => ({
+        placeId: p.placeId,
+        mainText: p.structuredFormat?.mainText?.text ?? '',
+        secondaryText: p.structuredFormat?.secondaryText?.text ?? '',
+      }));
+  }
+
+  async searchText(
+    input: {
+      query: string;
+      bias?: LatLng;
+      alongPolyline?: string;
+      maxResults?: number;
+      includeOpenNow?: boolean;
+    },
+    opts?: CallOptions,
+  ): Promise<PlaceCandidate[]> {
+    const mask = input.includeOpenNow
+      ? `${SEARCH_MASK},places.currentOpeningHours.openNow`
+      : SEARCH_MASK;
+    const body = {
+      textQuery: input.query,
+      pageSize: Math.min(Math.max(input.maxResults ?? 5, 1), 5),
+      ...(input.alongPolyline
+        ? { searchAlongRouteParameters: { polyline: { encodedPolyline: input.alongPolyline } } }
+        : {}),
+      ...(input.bias && !input.alongPolyline ? { locationBias: circle(input.bias) } : {}),
+    };
+    const json = await this.post(`${PLACES_BASE}/places:searchText`, mask, body, opts);
+    const parsed = this.parse(SearchResponse, json);
+    return (parsed.places ?? []).map((p) => ({
+      placeId: p.id,
+      name: p.displayName?.text ?? '',
+      address: p.formattedAddress ?? '',
+      location: toLatLng(p.location),
+      types: p.types ?? [],
+      ...(p.currentOpeningHours?.openNow !== undefined
+        ? { openNow: p.currentOpeningHours.openNow }
+        : {}),
+    }));
+  }
+
+  /**
+   * Traffic-aware first; if that attempt fails temporarily, one plain
+   * (traffic-unaware) attempt within the same time limit. The result says which
+   * was used so the app can disclose it (DEC-27).
+   */
+  async computeRoute(
+    input: {
+      origin: Waypoint;
+      intermediates: Waypoint[];
+      destination: Waypoint;
+      avoidTolls?: boolean;
+      avoidHighways?: boolean;
+    },
+    opts?: CallOptions,
+  ): Promise<RouteResult> {
+    const deadline = Date.now() + (opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const body = (trafficAware: boolean) => ({
+      origin: waypoint(input.origin),
+      destination: waypoint(input.destination),
+      intermediates: input.intermediates.map(waypoint),
+      travelMode: 'DRIVE',
+      routingPreference: trafficAware ? 'TRAFFIC_AWARE' : 'TRAFFIC_UNAWARE',
+      units: 'METRIC',
+      routeModifiers: {
+        avoidTolls: input.avoidTolls ?? false,
+        avoidHighways: input.avoidHighways ?? false,
+      },
+    });
+
+    let json: unknown;
+    let trafficAware = true;
+    try {
+      json = await this.post(ROUTES_URL, ROUTE_MASK, body(true), { deadline, retry: false });
+    } catch (err) {
+      if (!(err instanceof ProviderError) || !err.retryable) throw err;
+      trafficAware = false;
+      json = await this.post(ROUTES_URL, ROUTE_MASK, body(false), { deadline, retry: false });
+    }
+
+    const route = this.parse(RoutesResponse, json).routes?.[0];
+    if (!route) throw new ProviderError('google_maps', 'invalid_request', 'NO_ROUTE');
+    return {
+      distanceMeters: route.distanceMeters ?? 0,
+      durationSeconds: seconds(route.duration),
+      encodedPolyline: route.polyline.encodedPolyline,
+      trafficAware,
+      legs: route.legs.map((l) => ({
+        distanceMeters: l.distanceMeters ?? 0,
+        durationSeconds: seconds(l.duration),
+        startLocation: toLatLng(l.startLocation.latLng),
+        endLocation: toLatLng(l.endLocation.latLng),
+      })),
+    };
+  }
+
+  // ---------------------------------------------------------------- HTTP
+  /**
+   * POST with a hard deadline and at most one retry for temporary failures
+   * (network, timeout, 5xx). 4xx responses are never retried. The API key is
+   * sent in a header, never in the URL, so it cannot leak into logs.
+   */
+  private async post(
+    url: string,
+    fieldMask: string,
+    body: unknown,
+    opts?: CallOptions | { deadline: number; retry: boolean },
+  ): Promise<unknown> {
+    const deadline =
+      opts && 'deadline' in opts
+        ? opts.deadline
+        : Date.now() + (opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const attempts = opts && 'retry' in opts && !opts.retry ? 1 : 2;
+    let lastError = new ProviderError('google_maps', 'timeout');
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining < MIN_ATTEMPT_MS) break;
+      this.guard.consume();
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': this.apiKey,
+            'X-Goog-FieldMask': fieldMask,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(remaining),
+        });
+      } catch (err) {
+        const timedOut =
+          err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        lastError = new ProviderError('google_maps', timedOut ? 'timeout' : 'unavailable');
+        continue;
+      }
+      if (res.ok) {
+        return res.json().catch(() => {
+          throw new ProviderError('google_maps', 'unavailable', 'UNEXPECTED_RESPONSE');
+        });
+      }
+
+      const error = ErrorBody.safeParse(await res.json().catch(() => null)).data?.error;
+      const status = error?.status;
+      // Google's message is used only to classify the error; it is never passed on.
+      const badPlaceId = /place id/i.test(error?.message ?? '');
+      if (res.status >= 500) {
+        lastError = new ProviderError('google_maps', 'unavailable', status ?? `HTTP_${res.status}`);
+        continue;
+      }
+      if (res.status === 429) throw new ProviderError('google_maps', 'quota', status);
+      if (res.status === 401 || res.status === 403)
+        throw new ProviderError('google_maps', 'configuration', status);
+      if (res.status === 404 || status === 'NOT_FOUND' || badPlaceId)
+        throw new ProviderError('google_maps', 'not_found', status);
+      throw new ProviderError('google_maps', 'invalid_request', status ?? `HTTP_${res.status}`);
+    }
+    throw lastError;
+  }
+
+  private parse<T>(schema: z.ZodType<T>, json: unknown): T {
+    const parsed = schema.safeParse(json);
+    if (!parsed.success)
+      throw new ProviderError('google_maps', 'unavailable', 'UNEXPECTED_RESPONSE');
+    return parsed.data;
+  }
+}

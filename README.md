@@ -5,10 +5,12 @@ proposes tool calls; the backend validates and runs allowlisted tools against Go
 calculates distances, ETA and feasibility deterministically, and saves a trip only after the user
 confirms. Registered users can opt in to trip history and a small set of structured preferences.
 
-> **Project status:** Phase 0 (foundation), checkpoint CP1. Implemented so far: project skeleton,
-> PostgreSQL schema with database-level safety rules, guest sessions, health check, CI.
-> **Not yet implemented:** maps, AI planning, accounts, preferences, live navigation. The
-> sections below are updated as each phase lands.
+> **Project status:** Phase 1, checkpoint CP2. Implemented so far: project skeleton, PostgreSQL
+> schema with database-level safety rules, guest sessions, Google Maps integration (place search,
+> traffic-aware multi-stop routes), the map, current location with a typed fallback, the **manual
+> trip planner** with confirmation, rate limits, CI.
+> **Not yet implemented:** AI planning, accounts, history screens, preferences, live navigation.
+> The sections below are updated as each phase lands.
 
 | Document | Purpose |
 |---|---|
@@ -16,6 +18,8 @@ confirms. Registered users can opt in to trip history and a small set of structu
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Approved decisions and document precedence |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, agent design, data model |
 | [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md) | Data, retention, Google storage terms, controls |
+| [docs/API.md](docs/API.md) | REST API reference with examples |
+| [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | What was tested, how, and the actual results |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Schedule and checkpoints |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Record of owner decisions and AI-assisted work |
 
@@ -57,8 +61,11 @@ npm run db:migrate
 npm run dev
 ```
 
-Open <http://localhost:5173>. The status panel shows whether the database and API keys are
-configured.
+Open <http://localhost:5173>. Choose **My current location** (or type a starting point), add up to
+5 stops and a destination from the suggestions, then **Plan route** and **Confirm and save trip**.
+
+To test location without moving, use Chrome DevTools → ⋮ → More tools → **Sensors** →
+Location, and pick or type a position.
 
 ## Environment variables
 
@@ -67,6 +74,7 @@ configured.
 | `server/.env` | `DB_*` | Local PostgreSQL connection; app role and migrator role |
 | `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key (Places API (New), Geocoding, Routes only) |
 | `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name |
+| `server/.env` | `MAPS_DAILY_CALL_CAP` | Most paid Google calls the server makes per day (default 1000) |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
 
 Full list with comments: [server/.env.example](server/.env.example),
@@ -75,9 +83,14 @@ Full list with comments: [server/.env.example](server/.env.example),
 ## Tests
 
 ```bash
-npm test            # unit + integration tests (uses the harinav_test database; no external APIs)
-npm run typecheck   # TypeScript checks for server and client
+npm test                     # unit + integration tests (harinav_test database; fake providers, no paid calls)
+npm run typecheck            # TypeScript checks for server and client
+npm run test:live -w server  # LIVE Google tests with your real key (about 6 paid calls)
+npm run e2e                  # browser journeys with Playwright against the running app (live Google)
 ```
+
+The first `npm run e2e` needs a browser: `npx playwright install chromium`.
+Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 CI runs formatting, type checks and tests on every push (`.github/workflows/ci.yml`).
 
@@ -85,6 +98,9 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
 
 - Accounts are active immediately after registration; email verification is optional scope.
 - Background location tracking is not reliable in a web app (foreground only).
+- Trip history keeps **what you typed** for each place (plus Google's place ID), not Google's place
+  name, because Google's terms do not allow storing names (DEC-44).
+- Rate limits and the daily Google call cap are kept in memory; they reset when the server restarts.
 - See [docs/REQUIREMENTS_v1.1.md §7](docs/REQUIREMENTS_v1.1.md) for all deferred items.
 
 ## AI-assisted development

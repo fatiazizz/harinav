@@ -17,9 +17,11 @@
     "db:setup": "bash scripts/db-setup.sh",
     "db:migrate": "npm run db:migrate -w server",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "concurrently": "^10.1.0",
     "prettier": "^3.10.3",
     "typescript": "^7.1.2"

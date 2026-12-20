@@ -163,8 +163,8 @@ describe('end-of-trip clean-up and history measurements (DEC-44, migration 002)'
       [tripId],
     );
     await pool.query(
-      `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label)
-       VALUES ($1, 1, 'destination', 'ChIJ-test', 'Signal Hill')`,
+      `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label, display_name)
+       VALUES ($1, 1, 'destination', 'ChIJ-test', 'signal hill', 'Signal Hill National Historic Site')`,
       [tripId],
     );
     await pool.query(
@@ -183,7 +183,7 @@ describe('end-of-trip clean-up and history measurements (DEC-44, migration 002)'
     Number((await pool.query(sql, [tripId])).rows[0].n);
 
   for (const end of ['completed', 'cancelled'] as const) {
-    it(`removes route data, coordinates, live state and samples when a trip is ${end}`, async () => {
+    it(`removes route data, coordinates, Google names, live state and samples when a trip is ${end}`, async () => {
       const tripId = await activeTripWithLiveData();
       await pool.query(
         `UPDATE trips SET status = $2, ${end}_at = now(),
@@ -197,7 +197,7 @@ describe('end-of-trip clean-up and history measurements (DEC-44, migration 002)'
       expect(trip.distance_quality).toBe('approximate');
       expect(
         await count(
-          'SELECT count(*) n FROM trip_stops WHERE trip_id = $1 AND latitude IS NOT NULL',
+          'SELECT count(*) n FROM trip_stops WHERE trip_id = $1 AND (latitude IS NOT NULL OR display_name IS NOT NULL)',
           tripId,
         ),
       ).toBe(0);
@@ -214,7 +214,7 @@ describe('end-of-trip clean-up and history measurements (DEC-44, migration 002)'
       );
       expect(stops.rows).toEqual([
         { place_id: null, label: 'Current location' },
-        { place_id: 'ChIJ-test', label: 'Signal Hill' },
+        { place_id: 'ChIJ-test', label: 'signal hill' },
       ]);
     });
   }

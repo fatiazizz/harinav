@@ -55,6 +55,13 @@ The terms that apply to us are for non-EEA billing addresses.
 | History OFF | Nothing kept | Nothing kept | The trip is deleted when it ends or the session ends (DEC-33) |
 | History deleted by the user | Nothing kept | Nothing kept | Hard delete with cascade (DEC-39) |
 
+### 2.2 Applying this in the manual planner (Phase 1)
+
+- When the user picks a suggestion, the trip keeps **what the user typed** as the label (kept in history) and Google's name as `display_name` (shown while planning and during the trip, then cleared by the end-of-trip trigger).
+- One manual plan makes **one** Routes call; marker positions come from the route legs, so no extra place lookups or stored coordinates are needed. Only a GPS origin has coordinates in `trip_stops`, until the trip ends.
+- Autocomplete results are never stored. The browser sends its position for ranking suggestions only, and the server rounds it to about 1 km before sending it to Google.
+- "Powered by Google" is shown with suggestions; the map itself carries Google's attribution.
+
 ## 3. Retention
 
 See ARCHITECTURE §7. Summary:
@@ -72,12 +79,15 @@ See ARCHITECTURE §7. Summary:
   - browser key: Maps JavaScript only, limited to localhost sites, visible to the browser by design
   - server key: Places, Geocoding and Routes only, never sent to the browser
 - Database passwords are generated at random per machine. CI uses throwaway values for a temporary database.
-- Logs redact email, password, tokens, cookies, coordinates and request text. Request logs record only method, path (no query string) and status.
+- Logs redact email, password, tokens, cookies, coordinates and request text. Request logs record only method, path (no query string, so no search text or position) and status.
+- The Google server key is sent in a request header, never in a URL, so it cannot appear in logs; provider error messages never include it (tested).
 
 ## 5. Access control
 
 - Session cookie: `HttpOnly`, `SameSite=Lax`, `Secure` in production. Only a SHA-256 hash of the token is stored.
-- Ownership checks on every trip, workflow and preference request *(planned with those endpoints)*.
+- CSRF: requests that change data must carry the app's own `Origin` and be JSON (403/415 otherwise).
+- Rate limits per session and per IP, plus a daily cap on paid Google calls (API.md).
+- Ownership checks on every trip and plan request (other people's resources return 404; tested). Preferences: *planned*.
 - The database enforces: one owner per trip, one active trip per owner, typed preference values, no route data on ended trips.
 - The app's database role (`harinav_app`) can only read and write rows; it cannot create, alter, drop or truncate tables. This is verified by tests.
 
