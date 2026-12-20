@@ -26,6 +26,11 @@ export class FakeMaps implements MapsProvider {
     return [];
   }
 
+  async placeArea(input: { placeId: string; sessionToken?: string }) {
+    this.calls.push({ method: 'placeArea', input });
+    return { lat: 47.567891, lng: -52.712345 };
+  }
+
   async computeRoute(input: {
     origin: Waypoint;
     intermediates: Waypoint[];

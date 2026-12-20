@@ -222,9 +222,9 @@ All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `ha
 - login: 5 a minute per IP
 - location updates: 1 every 5 s per trip
 - *engineering additions in Phase 1 (cost control for Google calls):* place autocomplete 300 an hour per session and 600 per IP; manual route planning 60 an hour per session and 120 per IP
-- *daily cap:* the server stops calling Google after `MAPS_DAILY_CALL_CAP` paid calls per UTC day (default 1000), because Google budgets only alert and the Maps quotas could not be lowered
+- *daily caps (CP2 follow-up):* per Google billing category (autocomplete, place details, text search, routes), stored in `provider_usage_daily` and incremented atomically, because Google budgets only alert and the Maps quotas could not be lowered (values and rationale: API.md "Cost controls")
 
-Limits and the cap are in memory (single server process); they reset on restart.
+Request rate limits are in memory (single server process) and reset on restart; the daily caps persist.
 
 ## 9. Live navigation (DEC-30)
 

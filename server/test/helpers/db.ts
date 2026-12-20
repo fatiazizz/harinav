@@ -12,7 +12,7 @@ export async function clearAllTables(): Promise<void> {
   try {
     await client.query(`TRUNCATE users, sessions, workflow_states, trips, trip_stops,
       active_trip_state, location_samples, user_preferences, privacy_settings,
-      evaluation_events CASCADE`);
+      evaluation_events, provider_usage_daily CASCADE`);
   } finally {
     await client.end();
   }

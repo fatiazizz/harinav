@@ -328,3 +328,27 @@ describe('POST /api/trips (confirm) and GET /api/trips', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('GET /api/places/:placeId/area (UAT-001)', () => {
+  it('returns only a rounded (about 1 km) area for ranking suggestions', async () => {
+    const cookie = await guestCookie();
+    const token = crypto.randomUUID();
+    const res = await request(app)
+      .get('/api/places/ChIJfakeplace01/area')
+      .query({ sessionToken: token })
+      .set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ area: { lat: 47.57, lng: -52.71 } });
+    expect(maps.calls[0]).toEqual({
+      method: 'placeArea',
+      input: { placeId: 'ChIJfakeplace01', sessionToken: token },
+    });
+  });
+
+  it('rejects malformed place IDs without calling Google', async () => {
+    const cookie = await guestCookie();
+    const res = await request(app).get('/api/places/bad!id/area').set('Cookie', cookie);
+    expect(res.status).toBe(400);
+    expect(maps.calls).toHaveLength(0);
+  });
+});

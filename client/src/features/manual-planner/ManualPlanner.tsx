@@ -52,6 +52,15 @@ export function ManualPlanner({ location, onPlan, onSaved }: Props) {
 
   const loc = location.state;
   const gps = loc.status === 'ready' ? loc.position : null;
+  // Geographic context for ranking suggestions (UAT-001), separate from the trip
+  // origin: a manually chosen starting point's area, else the user's current
+  // location (if permitted right now), else the area of any place already picked.
+  const pickedArea = destination?.area ?? stops.find((s) => s.place?.area)?.place?.area ?? null;
+  const searchBias =
+    (originMode === 'place' ? origin?.area : undefined) ?? gps ?? pickedArea ?? null;
+  // Look up an area only when it adds context: always for a manual starting point,
+  // otherwise only while nothing else is known.
+  const needArea = searchBias === null;
   const locationFailed =
     loc.status === 'denied' || loc.status === 'unavailable' || loc.status === 'unsupported';
 
@@ -188,7 +197,8 @@ export function ManualPlanner({ location, onPlan, onSaved }: Props) {
             label="Starting point"
             value={origin}
             onChange={setOrigin}
-            bias={gps}
+            bias={searchBias}
+            resolveArea
             placeholder="Search for a place or address"
           />
         )}
@@ -207,7 +217,8 @@ export function ManualPlanner({ location, onPlan, onSaved }: Props) {
               label={`Stop ${i + 1}`}
               value={s.place}
               onChange={(place) => updateStop(s.key, { place })}
-              bias={gps}
+              bias={searchBias}
+              resolveArea={needArea}
               placeholder="e.g. a coffee shop or pharmacy"
             />
             <div className="stop-row__details">
@@ -287,7 +298,8 @@ export function ManualPlanner({ location, onPlan, onSaved }: Props) {
           label="Destination"
           value={destination}
           onChange={setDestination}
-          bias={gps}
+          bias={searchBias}
+          resolveArea={needArea}
           placeholder="Where are you going?"
         />
       </fieldset>

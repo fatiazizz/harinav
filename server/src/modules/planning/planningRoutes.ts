@@ -5,7 +5,13 @@ import { ProviderError, toAppError } from '../../integrations/maps/providerError
 import { ensureSession } from '../../middleware/session.js';
 import type { RateLimiters } from '../../middleware/rateLimits.js';
 import { saveManualPlanWorkflow } from '../workflows/workflowRepository.js';
-import { buildManualPlan, LatSchema, LngSchema, ManualPlanRequest } from './manualPlanning.js';
+import {
+  buildManualPlan,
+  LatSchema,
+  LngSchema,
+  ManualPlanRequest,
+  PlaceIdSchema,
+} from './manualPlanning.js';
 
 const AutocompleteQuery = z
   .object({
@@ -37,6 +43,24 @@ export function planningRouter(limits: RateLimiters): Router {
         { timeoutMs: 4000 },
       );
       res.json({ suggestions });
+    } catch (err) {
+      if (err instanceof ProviderError) throw toAppError(err);
+      throw err;
+    }
+  });
+
+  // Approximate area (about 1 km) of a place the user picked, used only to rank later
+  // suggestions near it when the browser has no location for that purpose (UAT-001).
+  // Not stored anywhere. One Place Details Essentials call (location field only).
+  router.get('/places/:placeId/area', ensureSession, ...limits.autocomplete, async (req, res) => {
+    const placeId = PlaceIdSchema.parse(req.params.placeId);
+    const { sessionToken } = z.object({ sessionToken: z.uuid().optional() }).parse(req.query);
+    try {
+      const loc = await getMapsProvider().placeArea(
+        { placeId, ...(sessionToken ? { sessionToken } : {}) },
+        { timeoutMs: 4000 },
+      );
+      res.json({ area: { lat: coarse(loc.lat), lng: coarse(loc.lng) } });
     } catch (err) {
       if (err instanceof ProviderError) throw toAppError(err);
       throw err;

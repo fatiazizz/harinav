@@ -9,6 +9,8 @@ export interface PickedPlace {
   /** Google's name: shown while planning only. */
   displayName: string;
   secondaryText: string;
+  /** Approximate area (about 1 km), only when looked up; used to rank later suggestions. */
+  area?: LatLng;
 }
 
 interface Props {
@@ -16,6 +18,8 @@ interface Props {
   value: PickedPlace | null;
   onChange: (place: PickedPlace | null) => void;
   bias?: LatLng | null;
+  /** Look up the picked place's approximate area (one small paid call). */
+  resolveArea?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
 }
@@ -28,7 +32,15 @@ const MIN_CHARS = 2;
  * Requests are debounced and grouped into one autocomplete session per
  * selection to keep API usage (and cost) low.
  */
-export function PlaceInput({ label, value, onChange, bias, placeholder, autoFocus }: Props) {
+export function PlaceInput({
+  label,
+  value,
+  onChange,
+  bias,
+  resolveArea,
+  placeholder,
+  autoFocus,
+}: Props) {
   const id = useId();
   const [text, setText] = useState(value?.displayName ?? '');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -38,6 +50,9 @@ export function PlaceInput({ label, value, onChange, bias, placeholder, autoFocu
   const [error, setError] = useState<string | null>(null);
   const sessionToken = useRef<string>(crypto.randomUUID());
   const lastQuery = useRef('');
+  const currentPick = useRef<string | null>(null);
+  // Rounded to about 1 km: the same area never triggers a new search.
+  const biasKey = bias ? `${bias.lat.toFixed(2)},${bias.lng.toFixed(2)}` : '';
 
   // Keep the box in sync when the parent replaces the value (e.g. reordering stops).
   useEffect(() => {
@@ -46,21 +61,25 @@ export function PlaceInput({ label, value, onChange, bias, placeholder, autoFocu
 
   useEffect(() => {
     const query = text.trim();
-    if (value || query.length < MIN_CHARS || query === lastQuery.current) {
+    // A search is identified by its text and the rounded area, compared by value.
+    const searchKey = `${query}|${biasKey}`;
+    if (value || query.length < MIN_CHARS || searchKey === lastQuery.current) {
       if (query.length < MIN_CHARS) setSuggestions([]);
       return;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      lastQuery.current = query;
       setLoading(true);
       const params = new URLSearchParams({ q: query, sessionToken: sessionToken.current });
-      if (bias) {
-        params.set('lat', bias.lat.toFixed(2));
-        params.set('lng', bias.lng.toFixed(2));
+      if (biasKey) {
+        const [lat, lng] = biasKey.split(',');
+        params.set('lat', lat!);
+        params.set('lng', lng!);
       }
       apiGet<{ suggestions: Suggestion[] }>(`/places/autocomplete?${params}`, controller.signal)
         .then((r) => {
+          // Marked as done only once it succeeded, so a cancelled search is retried.
+          lastQuery.current = searchKey;
           setSuggestions(r.suggestions);
           setError(r.suggestions.length === 0 ? 'No places found. Try different words.' : null);
           setOpen(true);
@@ -77,15 +96,26 @@ export function PlaceInput({ label, value, onChange, bias, placeholder, autoFocu
       clearTimeout(timer);
       controller.abort();
     };
-  }, [text, value, bias]);
+  }, [text, value, biasKey]);
 
   function pick(s: Suggestion) {
-    onChange({
+    const picked: PickedPlace = {
       placeId: s.placeId,
       label: text.trim().slice(0, 200) || s.mainText,
       displayName: s.mainText || s.secondaryText,
       secondaryText: s.secondaryText,
-    });
+    };
+    onChange(picked);
+    currentPick.current = s.placeId;
+    if (resolveArea) {
+      // Ends this autocomplete session; a failure only means less relevant ranking.
+      const params = new URLSearchParams({ sessionToken: sessionToken.current });
+      apiGet<{ area: LatLng }>(`/places/${encodeURIComponent(s.placeId)}/area?${params}`)
+        .then((r) => {
+          if (currentPick.current === s.placeId) onChange({ ...picked, area: r.area });
+        })
+        .catch(() => undefined);
+    }
     setText(s.mainText);
     setOpen(false);
     setSuggestions([]);
@@ -128,6 +158,7 @@ export function PlaceInput({ label, value, onChange, bias, placeholder, autoFocu
           aria-autocomplete="list"
           onChange={(e) => {
             setText(e.target.value);
+            currentPick.current = null;
             if (value) onChange(null);
           }}
           onKeyDown={onKeyDown}

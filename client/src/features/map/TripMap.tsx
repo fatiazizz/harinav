@@ -5,8 +5,9 @@ import type { LatLng, TripPlan } from '../../api/client';
 // The browser key is restricted to the Maps JavaScript API and localhost
 // (SECURITY_PRIVACY §4); it is visible to the browser by design.
 const BROWSER_KEY = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY as string | undefined;
-// Google's demo map ID enables Advanced Markers without extra Cloud setup.
-const MAP_ID = 'DEMO_MAP_ID';
+// Advanced Markers need a map ID. Google's documented demo ID works for development
+// and the local demo; a dedicated (free) map ID can be set without code changes.
+const MAP_ID = (import.meta.env.VITE_GOOGLE_MAPS_MAP_ID as string | undefined) || 'DEMO_MAP_ID';
 const ST_JOHNS: LatLng = { lat: 47.5615, lng: -52.7126 };
 
 interface Props {

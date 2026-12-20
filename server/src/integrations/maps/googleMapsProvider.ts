@@ -9,7 +9,7 @@ import type {
   RouteResult,
   Waypoint,
 } from './types.js';
-import type { DailyUsageGuard } from './usageGuard.js';
+import type { UsageGuard, UsageSku } from './usageGuard.js';
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 const ROUTES_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
@@ -93,6 +93,8 @@ const RoutesResponse = z.object({
     .optional(),
 });
 
+const DetailsResponse = z.object({ location: LatLngSchema });
+
 const ErrorBody = z.object({
   error: z.object({ status: z.string().optional(), message: z.string().optional() }),
 });
@@ -115,7 +117,7 @@ type FetchFn = typeof fetch;
 export class GoogleMapsProvider implements MapsProvider {
   constructor(
     private readonly apiKey: string,
-    private readonly guard: DailyUsageGuard,
+    private readonly guard: UsageGuard,
     private readonly fetchImpl: FetchFn = fetch,
   ) {}
 
@@ -128,7 +130,8 @@ export class GoogleMapsProvider implements MapsProvider {
       ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
       ...(input.bias ? { locationBias: circle(input.bias) } : {}),
     };
-    const json = await this.post(
+    const json = await this.request(
+      'places_autocomplete',
       `${PLACES_BASE}/places:autocomplete`,
       AUTOCOMPLETE_MASK,
       body,
@@ -166,7 +169,13 @@ export class GoogleMapsProvider implements MapsProvider {
         : {}),
       ...(input.bias && !input.alongPolyline ? { locationBias: circle(input.bias) } : {}),
     };
-    const json = await this.post(`${PLACES_BASE}/places:searchText`, mask, body, opts);
+    const json = await this.request(
+      'places_text_search',
+      `${PLACES_BASE}/places:searchText`,
+      mask,
+      body,
+      opts,
+    );
     const parsed = this.parse(SearchResponse, json);
     return (parsed.places ?? []).map((p) => ({
       placeId: p.id,
@@ -212,11 +221,17 @@ export class GoogleMapsProvider implements MapsProvider {
     let json: unknown;
     let trafficAware = true;
     try {
-      json = await this.post(ROUTES_URL, ROUTE_MASK, body(true), { deadline, retry: false });
+      json = await this.request('routes_compute', ROUTES_URL, ROUTE_MASK, body(true), {
+        deadline,
+        retry: false,
+      });
     } catch (err) {
       if (!(err instanceof ProviderError) || !err.retryable) throw err;
       trafficAware = false;
-      json = await this.post(ROUTES_URL, ROUTE_MASK, body(false), { deadline, retry: false });
+      json = await this.request('routes_compute', ROUTES_URL, ROUTE_MASK, body(false), {
+        deadline,
+        retry: false,
+      });
     }
 
     const route = this.parse(RoutesResponse, json).routes?.[0];
@@ -235,13 +250,38 @@ export class GoogleMapsProvider implements MapsProvider {
     };
   }
 
+  /**
+   * The approximate area of a place the user picked (Place Details Essentials,
+   * `location` field only). Passing the autocomplete session token ends that
+   * session. Used only to rank later suggestions near it (UAT-001).
+   */
+  async placeArea(
+    input: { placeId: string; sessionToken?: string },
+    opts?: CallOptions,
+  ): Promise<LatLng> {
+    const query = input.sessionToken
+      ? `?sessionToken=${encodeURIComponent(input.sessionToken)}`
+      : '';
+    const json = await this.request(
+      'places_details',
+      `${PLACES_BASE}/places/${encodeURIComponent(input.placeId)}${query}`,
+      'location',
+      undefined,
+      opts,
+    );
+    return toLatLng(this.parse(DetailsResponse, json).location);
+  }
+
   // ---------------------------------------------------------------- HTTP
   /**
-   * POST with a hard deadline and at most one retry for temporary failures
-   * (network, timeout, 5xx). 4xx responses are never retried. The API key is
-   * sent in a header, never in the URL, so it cannot leak into logs.
+   * One API call (POST with a JSON body, or GET without one) with a hard
+   * deadline and at most one retry for temporary failures (network, timeout,
+   * 5xx). 4xx responses are never retried. Every attempt is counted against the
+   * daily cap for its billing category first. The API key is sent in a header,
+   * never in the URL, so it cannot leak into logs.
    */
-  private async post(
+  private async request(
+    sku: UsageSku,
     url: string,
     fieldMask: string,
     body: unknown,
@@ -257,17 +297,17 @@ export class GoogleMapsProvider implements MapsProvider {
     for (let attempt = 0; attempt < attempts; attempt++) {
       const remaining = deadline - Date.now();
       if (remaining < MIN_ATTEMPT_MS) break;
-      this.guard.consume();
+      await this.guard.consume(sku);
       let res: Response;
       try {
         res = await this.fetchImpl(url, {
-          method: 'POST',
+          method: body === undefined ? 'GET' : 'POST',
           headers: {
-            'Content-Type': 'application/json',
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
             'X-Goog-Api-Key': this.apiKey,
             'X-Goog-FieldMask': fieldMask,
           },
-          body: JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           signal: AbortSignal.timeout(remaining),
         });
       } catch (err) {

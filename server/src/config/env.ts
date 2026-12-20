@@ -33,8 +33,12 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: optionalSecret,
   OPENAI_MODEL: z.string().default('gpt-4.1-mini'),
 
-  // Cost control: the most paid Google Maps calls the server makes per UTC day.
-  MAPS_DAILY_CALL_CAP: z.coerce.number().int().min(1).default(1000),
+  // Cost control: the most paid Google Maps calls the server makes per UTC day,
+  // per billing category (docs/API.md "Cost controls"). 0 disables that category.
+  MAPS_DAILY_CAP_AUTOCOMPLETE: z.coerce.number().int().min(0).default(400),
+  MAPS_DAILY_CAP_PLACE_DETAILS: z.coerce.number().int().min(0).default(150),
+  MAPS_DAILY_CAP_TEXT_SEARCH: z.coerce.number().int().min(0).default(60),
+  MAPS_DAILY_CAP_ROUTES: z.coerce.number().int().min(0).default(150),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

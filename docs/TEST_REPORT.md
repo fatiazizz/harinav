@@ -60,3 +60,94 @@ Plan: 2 legs, 6.3 km, 18 min driving + 10 min stop, traffic-aware; plan request 
    labels → confirm → "Trip saved" → reload → trip still listed.
 2. Location permission denied → explanation shown, typed starting point offered, planning blocked
    until places are chosen.
+
+### 2026-12-20 — Owner user acceptance testing (UAT), manual planner
+
+Performed personally by the project owner in their own browser, physically in St. John's, NL,
+with location permission granted.
+
+| Test | Result |
+|---|---|
+| Open the application | PASS |
+| Grant browser location permission | PASS |
+| Current location detected | PASS |
+| Destination chosen from suggestions | PASS |
+| Two intermediate stops added | PASS |
+| Stop order changed | PASS |
+| Stop durations entered; trip calculations checked | PASS |
+| Route planned and displayed | PASS |
+| Distance and travel time shown | PASS |
+| Trip confirmed and saved | PASS |
+| Reload: saved trip retained | PASS |
+| Switch to "Choose a place" with permission still granted, search `ymca` | **FAIL → UAT-001** |
+| Location permission denied | Not tested by the owner |
+
+### UAT-001 — Search relevance lost when switching to a manual origin (Medium, fixed)
+
+**Observed:** after switching to "Choose a place", `ymca` returned YMCAs in Hong Kong, India,
+Calgary and Singapore.
+
+**Investigation (what was actually checked):**
+1. Server: the same query with and without coordinates (2 live calls). With `lat/lng` the top
+   three results were in St. John's; without them the results were exactly the worldwide list the
+   owner saw. So Google's bias works and the owner's searches were sent **without** a location.
+2. Browser, the owner's steps in a fresh page (Playwright with a fixed test position): the request
+   **did** carry `lat=47.57&lng=-52.73`. The bias was passed whenever a location fix existed in that
+   page.
+3. Code review of the location and search state found the causes:
+   - **Main cause:** the location was read only when the user pressed the button, and only kept in
+     the page's memory. After a reload (part of the owner's test) the toggle still showed "My
+     current location" as selected, but no position was known, so every search went out without a
+     location. Exact reproduction of the owner's session was not possible; this is the only path
+     found that produces their result.
+   - **Missing feature:** a manually chosen starting point gave no geographic context at all, and
+     there was no fallback when location was unavailable.
+   - **Gap:** revoking permission was not detected.
+   - **Second bug found while fixing it:** if the location context changed while a search was in
+     flight (e.g. the position arriving just after typing), the search was cancelled but recorded
+     as done, so no suggestions appeared. Areas were also compared as objects, not by value.
+
+**Fix:**
+- Search context is now separate from the trip origin: a manual starting point's area, else the
+  current location (if permitted right now), else the area of a place already picked, else none.
+- If permission is **already granted**, the position is read on page load without any prompt; a
+  denied or revoked permission drops the position immediately (the browser's Permissions API is
+  watched). The app never prompts by itself.
+- Picking a manual starting point (or the first place when nothing else is known) looks up its
+  approximate area: one Place Details Essentials call with the `location` field only, rounded to
+  about 1 km by the server, kept only in the page's memory, under its own daily cap.
+- Location bias is a preference, not a restriction: explicit city or country searches still work.
+  No region is hard-coded and browser language is not used.
+- Searches are keyed by text + rounded area and marked done only after they succeed.
+
+**Files:** `client/src/features/location/useCurrentLocation.ts`,
+`client/src/features/manual-planner/PlaceInput.tsx`, `ManualPlanner.tsx`,
+`server/src/integrations/maps/googleMapsProvider.ts` (`placeArea`),
+`server/src/modules/planning/planningRoutes.ts` (`GET /api/places/:placeId/area`),
+`e2e/search-bias.spec.ts`.
+
+**Regression tests (live Google, real browser), `npm run e2e`: 8 passed**
+
+| # | Scenario | Result |
+|---|---|---|
+| 1 | Current-location origin: request carries the rounded location; top result in St. John's | PASS |
+| 2 | The UAT-001 steps: switch to "Choose a place" with permission granted → location still used | PASS |
+| 3 | No permission: no location sent; after picking a manual origin, one area lookup, then later searches carry its area | PASS |
+| 4 | Manual origin in Toronto (user in St. John's) → destination `ymca` ranked in the Toronto area (top: Oakville, ON) | PASS |
+| 5 | Explicit `YMCA Hong Kong` with St. John's location → Hong Kong first | PASS |
+| 6 | Permission revoked during the session → location dropped from searches | PASS |
+| 7 | Existing guest planning journey and denied-location journey | PASS (2 tests) |
+
+Server tests after the fix and the cost-control work: `npm test` **66 passed** (7 files), including
+the place-area endpoint and the persistent usage caps (20 concurrent calls against a cap of 3 → exactly 3 allowed).
+
+**Owner re-test:** pending (repeat the UAT-001 steps in your browser).
+
+### Test data isolation
+
+- `npm test` uses the separate `harinav_test` database, which is emptied between tests.
+- Live provider tests write nothing to any database.
+- Browser (e2e) tests and the API checks run against the development database but in **their own
+  guest sessions**, so their trips never appear in the owner's browser session. They expire with
+  those sessions (24 h idle). No trip created by the owner has been deleted.
+

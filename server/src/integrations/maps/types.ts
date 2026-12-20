@@ -68,6 +68,9 @@ export interface MapsProvider {
     opts?: CallOptions,
   ): Promise<PlaceCandidate[]>;
 
+  /** Approximate location of a picked place, used only to rank suggestions. */
+  placeArea(input: { placeId: string; sessionToken?: string }, opts?: CallOptions): Promise<LatLng>;
+
   computeRoute(
     input: {
       origin: Waypoint;

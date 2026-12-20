@@ -60,6 +60,7 @@ The terms that apply to us are for non-EEA billing addresses.
 - When the user picks a suggestion, the trip keeps **what the user typed** as the label (kept in history) and Google's name as `display_name` (shown while planning and during the trip, then cleared by the end-of-trip trigger).
 - One manual plan makes **one** Routes call; marker positions come from the route legs, so no extra place lookups or stored coordinates are needed. Only a GPS origin has coordinates in `trip_stops`, until the trip ends.
 - Autocomplete results are never stored. The browser sends its position for ranking suggestions only, and the server rounds it to about 1 km before sending it to Google.
+- Search context (UAT-001): the current position is read only when permission is granted (on a button press, or on page load if already granted; the app never prompts by itself) and is dropped as soon as permission is revoked. A picked place's approximate area (about 1 km) may be looked up to rank later suggestions; it stays in the page's memory only. Browser language is not used to guess location.
 - "Powered by Google" is shown with suggestions; the map itself carries Google's attribution.
 
 ## 3. Retention

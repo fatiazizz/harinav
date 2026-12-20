@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GoogleMapsProvider } from '../../src/integrations/maps/googleMapsProvider.js';
 import { ProviderError } from '../../src/integrations/maps/providerErrors.js';
-import { DailyUsageGuard } from '../../src/integrations/maps/usageGuard.js';
+import { MemoryUsageGuard, type UsageLimits } from '../../src/integrations/maps/usageGuard.js';
+
+const limits = (n: number): UsageLimits => ({
+  places_autocomplete: n,
+  places_details: n,
+  places_text_search: n,
+  routes_compute: n,
+});
 
 // These tests use a fake `fetch`: they check how we call Google and handle its
 // answers. They are NOT proof that the live Google APIs work (see test/live).
@@ -33,7 +40,7 @@ function setup(responses: (Response | Error)[], cap = 100) {
     if (next instanceof Error) throw next;
     return next;
   });
-  const guard = new DailyUsageGuard('google_maps', cap);
+  const guard = new MemoryUsageGuard('google_maps', limits(cap));
   const provider = new GoogleMapsProvider(KEY, guard, fetchMock as unknown as typeof fetch);
   return { provider, fetchMock, guard };
 }
@@ -151,7 +158,7 @@ describe('GoogleMapsProvider retries, errors and limits', () => {
     );
     const provider = new GoogleMapsProvider(
       KEY,
-      new DailyUsageGuard('google_maps', 100),
+      new MemoryUsageGuard('google_maps', limits(100)),
       slow as unknown as typeof fetch,
     );
     const started = Date.now();
@@ -200,13 +207,43 @@ describe('GoogleMapsProvider retries, errors and limits', () => {
   });
 });
 
-describe('DailyUsageGuard', () => {
-  it('resets on a new UTC day', () => {
+describe('MemoryUsageGuard', () => {
+  it('caps each billing category separately and resets on a new UTC day', async () => {
     let now = new Date('2026-12-20T23:59:00Z');
-    const guard = new DailyUsageGuard('google_maps', 1, () => now);
-    guard.consume();
-    expect(() => guard.consume()).toThrow(ProviderError);
+    const guard = new MemoryUsageGuard(
+      'google_maps',
+      { ...limits(5), routes_compute: 1 },
+      () => now,
+    );
+    await guard.consume('routes_compute');
+    await expect(guard.consume('routes_compute')).rejects.toBeInstanceOf(ProviderError);
+    await expect(guard.consume('places_autocomplete')).resolves.toBeUndefined();
     now = new Date('2026-12-21T00:01:00Z');
-    expect(() => guard.consume()).not.toThrow();
+    await expect(guard.consume('routes_compute')).resolves.toBeUndefined();
+  });
+});
+
+describe('GoogleMapsProvider.placeArea', () => {
+  it('asks Place Details for the location field only, with the session token, via GET', async () => {
+    const { provider, fetchMock } = setup([
+      json(200, { location: { latitude: 47.5, longitude: -52.7 } }),
+    ]);
+    const area = await provider.placeArea({ placeId: 'ChIJabc0000001', sessionToken: 'tok-1' });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://places.googleapis.com/v1/places/ChIJabc0000001?sessionToken=tok-1');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)['X-Goog-FieldMask']).toBe('location');
+    expect(area).toEqual({ lat: 47.5, lng: -52.7 });
+  });
+
+  it('is counted under its own cap', async () => {
+    const guard = new MemoryUsageGuard('google_maps', { ...limits(5), places_details: 0 });
+    const fetchMock = vi.fn();
+    const provider = new GoogleMapsProvider(KEY, guard, fetchMock as unknown as typeof fetch);
+    await expect(provider.placeArea({ placeId: 'ChIJabc0000001' })).rejects.toMatchObject({
+      kind: 'quota',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

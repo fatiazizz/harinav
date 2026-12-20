@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { env } from '../../src/config/env.js';
-import { getMapsProvider, mapsUsage } from '../../src/integrations/maps/index.js';
+import { getMapsProvider } from '../../src/integrations/maps/index.js';
 
 // LIVE test: calls the real Google Maps Platform APIs with the server key.
 // About 5 paid calls per run. Places in St. John's, NL (public landmarks).
@@ -76,6 +76,5 @@ describe.skipIf(!env.GOOGLE_MAPS_SERVER_KEY)('Google Maps Platform (live)', () =
         destination: { placeId: 'ChIJAAAAAAAAAAAAAAAAAAAAAAAAA' },
       }),
     ).rejects.toMatchObject({ kind: 'not_found' });
-    console.log(`[live] paid Google calls this run: ${mapsUsage.used}`);
   });
 });

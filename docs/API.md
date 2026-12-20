@@ -46,8 +46,34 @@ they are built. Summary of the full design: ARCHITECTURE §8. Requirement AR-05.
 | `POST /api/trips/plan/manual` | 60 / hour | 120 / hour |
 | AI planning (Phase 3) | 20 / day (guest), 60 / day (user) | 30 / hour |
 
-On top of these, the server stops calling Google after `MAPS_DAILY_CALL_CAP` paid calls per UTC day
-(default 1000) and answers `503 maps_quota`.
+## Cost controls (Google Maps Platform)
+
+Prices from Google's pricing pages (read 2026-12-20, USD per 1,000 calls after the monthly free
+usage; first paid tier). Each billing category has its own daily cap, counted in PostgreSQL
+(`provider_usage_daily`), so the caps **survive restarts** and concurrent requests **cannot
+overshoot** (one atomic increment-if-below-cap statement). Retries count. Days are UTC.
+
+| Category (env variable) | Default cap / day | Used for | Google SKU (our field masks) | Free / month | Price |
+|---|---|---|---|---|---|
+| Autocomplete (`MAPS_DAILY_CAP_AUTOCOMPLETE`) | 400 | suggestions while typing | Autocomplete Requests | 10,000 | $2.83 |
+| Place details (`MAPS_DAILY_CAP_PLACE_DETAILS`) | 150 | area of a picked place (UAT-001), `location` only | Place Details Essentials | 10,000 | $5.00 |
+| Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 | AI agent place search (Phase 3) | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
+| Routes (`MAPS_DAILY_CAP_ROUTES`) | 150 | every route (traffic-aware) | Compute Routes Pro (traffic-aware) | 5,000 | $10.00 |
+
+- Worst case if every cap were hit on one day, ignoring free usage: about USD 5.50. In practice
+  this project's usage stays inside the monthly free amounts.
+- A cap of `0` disables that category. When a cap is reached, the API answers
+  `503 maps_quota`: "HariNav has reached today's safety limit for this kind of map request…".
+- If the counter cannot be written, the call is **not** made (fail closed).
+- Autocomplete uses session tokens; a session ending in a location-only Place Details call makes
+  requests 13+ of that session free (the first 12 are still billed).
+- **Browser-side usage is separate:** the Maps JavaScript map (Dynamic Maps, 10,000 free loads a
+  month, then $7 per 1,000) is billed per page load with the browser key; the server cannot count
+  it. The key is restricted to localhost and the Maps JavaScript API.
+- These caps protect against runaway use **by the app**. They do not protect a stolen key; that is
+  why both keys are restricted by API (and the browser key by site) and kept out of the repository.
+- Ordinary automated tests cannot make paid calls (the real provider refuses to start in test mode
+  unless live tests are explicitly enabled); live tests count in memory only.
 
 ---
 
@@ -97,6 +123,16 @@ GET /api/places/autocomplete?q=Signal%20Hill&sessionToken=0b9c…&lat=47.56&lng=
 ```
 
 At most 5 suggestions. Show "Powered by Google" with them.
+
+### `GET /api/places/:placeId/area`
+
+The approximate area (rounded to about 1 km) of a place the user picked, used only to rank later
+suggestions near it (UAT-001). Not stored. Query: optional `sessionToken` (the autocomplete
+session it ends). Counted under the Place details cap and the autocomplete rate limit.
+
+```json
+{ "area": { "lat": 43.65, "lng": -79.38 } }
+```
 
 ## Planning
 

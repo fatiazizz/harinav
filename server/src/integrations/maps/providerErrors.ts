@@ -41,7 +41,7 @@ export function toAppError(err: ProviderError): AppError {
       return new AppError(
         503,
         'maps_quota',
-        'Map searches are paused for now because the usage limit was reached. Please try again later.',
+        "HariNav has reached today's safety limit for this kind of map request, so it is paused until tomorrow (UTC). Nothing was charged for this attempt.",
       );
     case 'configuration':
       return new AppError(

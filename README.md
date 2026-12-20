@@ -74,7 +74,8 @@ Location, and pick or type a position.
 | `server/.env` | `DB_*` | Local PostgreSQL connection; app role and migrator role |
 | `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key (Places API (New), Geocoding, Routes only) |
 | `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name |
-| `server/.env` | `MAPS_DAILY_CALL_CAP` | Most paid Google calls the server makes per day (default 1000) |
+| `server/.env` | `MAPS_DAILY_CAP_*` | Daily caps on paid Google calls per category (docs/API.md) |
+| `client/.env.local` | `VITE_GOOGLE_MAPS_MAP_ID` | Optional map ID; defaults to Google's demo ID |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
 
 Full list with comments: [server/.env.example](server/.env.example),
@@ -100,7 +101,12 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
 - Background location tracking is not reliable in a web app (foreground only).
 - Trip history keeps **what you typed** for each place (plus Google's place ID), not Google's place
   name, because Google's terms do not allow storing names (DEC-44).
-- Rate limits and the daily Google call cap are kept in memory; they reset when the server restarts.
+- Rate limits are kept in memory and reset when the server restarts. The daily Google caps are
+  stored in PostgreSQL and do not reset (docs/API.md "Cost controls").
+- The origin marker shows your exact position; the route line starts at the nearest road.
+- Changing the planner form clears the calculated route; plan again before confirming.
+- Live-provider and browser tests are not run in CI because they need real API keys.
+- The map uses Google's `DEMO_MAP_ID` unless `VITE_GOOGLE_MAPS_MAP_ID` is set.
 - See [docs/REQUIREMENTS_v1.1.md §7](docs/REQUIREMENTS_v1.1.md) for all deferred items.
 
 ## AI-assisted development
