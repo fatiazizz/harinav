@@ -4,26 +4,31 @@ import {
   type HealthResponse,
   type SessionResponse,
   type Trip,
-  type TripPlan,
   type TripSummary,
-  type WorkflowView,
 } from './api/client';
 import { AiPlanner } from './features/ai-planner/AiPlanner';
 import { useCurrentLocation } from './features/location/useCurrentLocation';
 import { ManualPlanner, PlanSummary } from './features/manual-planner/ManualPlanner';
 import { TripMap } from './features/map/TripMap';
+import { PlannerProvider, usePlanner, visiblePlan } from './features/planning/plannerStore';
 import { formatClock } from './lib/format';
 
 export function App() {
+  return (
+    <PlannerProvider>
+      <AppShell />
+    </PlannerProvider>
+  );
+}
+
+function AppShell() {
+  const { state: planner, dispatch } = usePlanner();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [session, setSession] = useState<SessionResponse | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
-  const [plan, setPlan] = useState<TripPlan | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [trips, setTrips] = useState<TripSummary[]>([]);
-  const [plannerKey, setPlannerKey] = useState(0);
-  const [mode, setMode] = useState<'ai' | 'manual'>('ai');
-  const [prefill, setPrefill] = useState<WorkflowView['fallback']>(null);
+  const mode = planner.mode;
   const location = useCurrentLocation();
 
   const refreshTrips = useCallback(() => {
@@ -45,28 +50,21 @@ export function App() {
   async function openTrip(id: string) {
     const r = await apiGet<{ trip: Trip }>(`/trips/${id}`);
     setTrip(r.trip);
-    setPlan(r.trip.plan);
   }
 
-  function planAnother() {
+  // Viewing a saved trip leaves the unfinished drafts as they are.
+  function closeTrip() {
     setTrip(null);
-    setPlan(null);
-    setPrefill(null);
-    setPlannerKey((k) => k + 1);
   }
 
-  function switchMode(next: 'ai' | 'manual', fill: WorkflowView['fallback'] = null) {
-    setMode(next);
-    setPrefill(fill);
-    setPlan(null);
-    setPlannerKey((k) => k + 1);
-  }
-
+  // A trip was confirmed: its drafts are finished, so the next trip starts empty.
   const saved = (t: Trip) => {
     setTrip(t);
-    setPlan(t.plan);
+    dispatch({ type: 'resetAll' });
     refreshTrips();
   };
+
+  const plan = trip ? trip.plan : visiblePlan(planner);
 
   const focus = location.state.status === 'ready' ? location.state.position : null;
 
@@ -114,8 +112,8 @@ export function App() {
                 </span>
               </p>
               {trip.plan && <PlanSummary plan={trip.plan} />}
-              <button type="button" className="secondary" onClick={planAnother}>
-                Plan another trip
+              <button type="button" className="secondary" onClick={closeTrip}>
+                Back to planning
               </button>
             </section>
           ) : (
@@ -126,7 +124,7 @@ export function App() {
                   role="tab"
                   aria-selected={mode === 'ai'}
                   className={mode === 'ai' ? 'on' : ''}
-                  onClick={() => switchMode('ai')}
+                  onClick={() => dispatch({ type: 'mode', mode: 'ai' })}
                 >
                   Ask HariNav (AI)
                 </button>
@@ -135,27 +133,15 @@ export function App() {
                   role="tab"
                   aria-selected={mode === 'manual'}
                   className={mode === 'manual' ? 'on' : ''}
-                  onClick={() => switchMode('manual')}
+                  onClick={() => dispatch({ type: 'mode', mode: 'manual' })}
                 >
                   Plan it myself
                 </button>
               </div>
               {mode === 'ai' ? (
-                <AiPlanner
-                  key={plannerKey}
-                  location={location}
-                  onPlan={setPlan}
-                  onSaved={saved}
-                  onManual={(fill) => switchMode('manual', fill)}
-                />
+                <AiPlanner location={location} onSaved={saved} />
               ) : (
-                <ManualPlanner
-                  key={plannerKey}
-                  location={location}
-                  onPlan={setPlan}
-                  onSaved={saved}
-                  prefill={prefill}
-                />
+                <ManualPlanner location={location} onSaved={saved} />
               )}
             </>
           )}

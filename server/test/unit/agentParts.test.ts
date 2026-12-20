@@ -3,7 +3,7 @@ import { BudgetExhausted, PlanningBudget } from '../../src/agent/budget.js';
 import { userLabel } from '../../src/agent/finalise.js';
 import { OpenAIAdapter } from '../../src/agent/openaiAdapter.js';
 import { estimateCostUsd } from '../../src/agent/pricing.js';
-import { escapeText } from '../../src/agent/prompts/tripPlanner.v2.js';
+import { escapeText } from '../../src/agent/prompts/tripPlanner.v3.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,

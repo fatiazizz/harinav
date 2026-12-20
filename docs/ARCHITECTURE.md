@@ -115,14 +115,28 @@ harinav/
 
 **As built (CP4).** Rules added after live testing; each one is deterministic and unit-tested:
 - **Runs in the background.** `POST /api/trips/plan` returns `202` at once, and the browser polls `GET /api/workflows/:id`. Steps are saved after every tool call. A run cut off by a restart shows as `interrupted` and can be retried. Only one run at a time per session.
-- **No guessed references.** A tool call may only use `place:N` / `route:N` references returned in *earlier* turns. `save_trip` must come alone, after the search results.
+- **No guessed references.** A tool call may only use `place:N` / `route:N` references returned in *earlier* turns, or made earlier *in the same turn* when there was no choice to make (the only route of a `compute_route`, or a place lookup that returned exactly one place). The calls of one turn run in dependency order (find places → route → searches → estimates), whatever order the model listed them in. `save_trip` must come alone, after the search results. A refused call is answered with the correct order; the step is marked `recovered` and shown muted, not as an error (CP4-06).
 - **Along-route searches.** Google is asked for 20 results in one request. The backend sorts them by distance from the route line and shows the model only the nearest `max_results`, with `km_off_route`.
-- **Stop order repair** (`agent/stopOrder.ts`). If the picked stops would double back along the route, finalisation picks, from the same verified candidates, the in-order combination with the least detour. The plan carries a note saying so.
+- **Stop order repair** (`agent/stopOrder.ts`). If the picked stops would double back along the route, finalisation picks, from the same verified candidates, the in-order combination with the least detour. The plan carries a note saying so. The order of the stops never changes, and a place the user picked in a clarification is never swapped (CP4-07).
 - **A single verified match is not ambiguous (FR-07).** If the model asks the user to confirm the only place their words matched, the backend tells it once to continue. The plan notes it, and the user still confirms the whole plan.
 - **Backend messages to the model** start with `HARINAV BACKEND:`. User text can never start a message this way.
 - **Questions use place names.** A clarification question never shows `place:N`; it is replaced by the place name.
 - **Deadline conflicts.** `POST /api/workflows/:id/adjust` recomputes the plan deterministically. The tool `compute_route` has no departure time (departure is applied in finalisation), and `save_trip`'s arguments are the stored proposal.
 - **Fault fixture.** `FAULT_INJECT=<tool>:once|always`, development and test only; refused in production at start-up.
+- **Deadline kinds (DEC-45).** `clock` (absolute, fixed), `relative` (from now, the assumed departure; recalculated with the plan before departure) and `duration` (a maximum trip length from the departure).
+- **Progress labels.** The first `compute_route` without stops is shown as a *direct route (first estimate)*; the `save_trip` step shows the *final route with all stops* and its distance, with a note that the two can differ.
+
+### 4.1a Client planner state (CP4-02)
+
+Both planners keep their drafts in one store above the tabs (`client/src/features/planning/plannerStore.tsx`, a React context with a reducer), so switching tabs never loses a trip.
+
+- **AI draft:** the request text, the clarification answer being typed, and the latest workflow view. The store follows a running workflow by polling our server whichever tab is open; switching tabs only re-reads the workflow from our database (no AI or Google calls).
+- **Manual draft:** start (current location or a place), destination, stops in order with minutes, route options, the last planned route for exactly these inputs, and an `edited` flag.
+- **Hand-over AI → manual** (the server's `fallback`, place IDs and labels only, no coordinates): applied when the user opens the manual tab or presses the dedicated "Plan it myself" fallback. It fills the form only if the user has not edited it. If they have, the form is kept and, when the AI plan has changed since the last copy, the user is asked ("Replace with the AI plan" / "Keep my changes"); "Use the AI plan again" is always available as an explicit action.
+- **Manual → AI:** nothing is copied (a form cannot become an AI request); the AI draft is kept as it was.
+- **Resets:** "Start over" clears the AI proposal (keeps the typed request); "Clear form" clears the manual draft; confirming a trip clears both. Nothing is confirmed or saved by the store.
+- **Privacy:** memory only, never browser storage, so a reload, a new session or a sign-out starts empty. A plan from the current location becomes out of date when the position changes or permission is revoked.
+- **Location for AI requests (CP4-05):** sent only if the browser shares it at that moment; if the position is still being found, "Plan with AI" waits up to 8 s for it; the app never asks for permission without a user action.
 
 ### 4.2 Tools (allowlist)
 
@@ -145,7 +159,7 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a description of the tools
   - a rule that text inside data blocks is information, never instructions
   - the output schema
-- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@2` (CP4); `@1` was used for the CP3 model comparison.
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@3` (CP4 fixes: "no exact match" wording, trip-duration limits); `@2` was the CP4 prompt and `@1` was used for the CP3 model comparison.
 - **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
   - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.

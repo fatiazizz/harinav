@@ -80,4 +80,20 @@ describe('repairStopOrder', () => {
     expect(new Set(r.stops.map((s) => s.ref)).size).toBe(2);
     expect(r.stops.map((s) => s.ref)).toEqual(['place:9', 'place:10']);
   });
+
+  it('never swaps a place the user picked themselves (CP4-07)', () => {
+    // Gas 8 (2.1 km) then café 9 (1.5 km) doubles back. Unlocked, the repair would swap
+    // the gas station for gas 6; the user chose gas 8, so only the café may change.
+    expect(repairStopOrder(proposal(['place:8', 'place:9']), places).stops[0]!.ref).toBe('place:6');
+    const chosen = places.map((p) => (p.ref === 'place:8' ? { ...p, chosenByUser: true } : p));
+    const r = repairStopOrder(proposal(['place:8', 'place:9']), chosen);
+    expect(r.stops.map((s) => s.ref)).toEqual(['place:8', 'place:10']);
+  });
+
+  it('leaves the plan alone when the user’s own pick leaves no ordered option', () => {
+    const chosen = places.map((p) =>
+      p.ref === 'place:4' || p.ref === 'place:9' ? { ...p, chosenByUser: true } : p,
+    );
+    expect(repairStopOrder(proposal(['place:4', 'place:9']), chosen).changed).toEqual([]);
+  });
 });

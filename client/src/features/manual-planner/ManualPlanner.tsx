@@ -7,64 +7,39 @@ import {
   type StopCategory,
   type Trip,
   type TripPlan,
-  type WorkflowView,
 } from '../../api/client';
 import { CATEGORY_LABELS, formatClock, formatDuration, formatKm } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
+import {
+  aiHandOver,
+  newStop,
+  usePlanner,
+  type ManualPatch,
+  type StopDraft,
+} from '../planning/plannerStore';
 import { PlaceInput, type PickedPlace } from './PlaceInput';
 
 const MAX_STOPS = 5;
 
-interface StopDraft {
-  key: string;
-  place: PickedPlace | null;
-  category: StopCategory;
-  minutes: string;
-}
-
 interface Props {
   location: { state: LocationState; request: () => void };
-  onPlan: (plan: TripPlan | null) => void;
   onSaved: (trip: Trip) => void;
-  /** What the AI planner had already verified, when falling back to manual planning (DEC-21). */
-  prefill?: WorkflowView['fallback'];
 }
-
-const newStop = (): StopDraft => ({
-  key: crypto.randomUUID(),
-  place: null,
-  category: 'other',
-  minutes: '',
-});
 
 /**
  * Manual trip planner (FR-04, FR-09, FR-10, FR-11). Also the fallback when AI
  * planning fails (DEC-21). Stops are routed in the order shown; the user can
- * reorder them and plan again before confirming.
+ * reorder them and plan again before confirming. The draft lives in the shared
+ * planner store, so switching tabs keeps it.
  */
-export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
-  const [originMode, setOriginMode] = useState<'current' | 'place'>('current');
-  const [origin, setOrigin] = useState<PickedPlace | null>(null);
-  const [destination, setDestination] = useState<PickedPlace | null>(prefill?.destination ?? null);
-  const [stops, setStops] = useState<StopDraft[]>(
-    () =>
-      prefill?.stops.map((s) => ({
-        key: crypto.randomUUID(),
-        place: {
-          placeId: s.placeId,
-          label: s.label,
-          displayName: s.displayName,
-          secondaryText: s.secondaryText,
-        },
-        category: s.category,
-        minutes: s.minutes ? String(s.minutes) : '',
-      })) ?? [],
-  );
-  const [avoidTolls, setAvoidTolls] = useState(false);
-  const [avoidHighways, setAvoidHighways] = useState(false);
-  const [result, setResult] = useState<PlanResponse | null>(null);
+export function ManualPlanner({ location, onSaved }: Props) {
+  const { state, dispatch } = usePlanner();
+  const draft = state.manual;
+  const { originMode, origin, destination, stops, avoidTolls, avoidHighways, result } = draft;
   const [busy, setBusy] = useState<'planning' | 'saving' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const edit = (patch: ManualPatch) => dispatch({ type: 'manual/edit', patch });
+  const aiPlan = aiHandOver(state.ai);
 
   const loc = location.state;
   const gps = loc.status === 'ready' ? loc.position : null;
@@ -80,16 +55,23 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
   const locationFailed =
     loc.status === 'denied' || loc.status === 'unavailable' || loc.status === 'unsupported';
 
-  // If location fails, switch to typing a starting point (FR-04).
+  // If location fails, switch to typing a starting point (FR-04). The app made
+  // this change, not the user, so it does not count as an edit.
   useEffect(() => {
-    if (locationFailed) setOriginMode('place');
-  }, [locationFailed]);
+    if (locationFailed && originMode === 'current') {
+      dispatch({ type: 'manual/auto', patch: { originMode: 'place' } });
+    }
+  }, [locationFailed, originMode, dispatch]);
 
-  // Any change to the inputs makes the previous plan out of date.
+  // A plan from "my current location" is out of date once the position changes
+  // or is no longer available (permission revoked).
+  const planned = draft.plannedFrom;
   useEffect(() => {
-    setResult(null);
-    onPlan(null);
-  }, [originMode, origin, destination, stops, avoidTolls, avoidHighways, gps, onPlan]);
+    if (!result || originMode !== 'current') return;
+    if (!gps || !planned || gps.lat !== planned.lat || gps.lng !== planned.lng) {
+      dispatch({ type: 'manual/invalidate' });
+    }
+  }, [gps, planned, result, originMode, dispatch]);
 
   const stopMinutesValid = stops.every(
     (s) => s.minutes === '' || (/^\d+$/.test(s.minutes) && +s.minutes >= 1 && +s.minutes <= 240),
@@ -97,23 +79,23 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
   const originReady = originMode === 'current' ? gps !== null : origin !== null;
   const canPlan =
     originReady && destination !== null && stops.every((s) => s.place) && stopMinutesValid && !busy;
+  const isEmpty = !origin && !destination && stops.length === 0 && !avoidTolls && !avoidHighways;
 
   function updateStop(key: string, patch: Partial<StopDraft>) {
-    setStops((list) => list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+    edit({ stops: stops.map((s) => (s.key === key ? { ...s, ...patch } : s)) });
   }
   function moveStop(index: number, delta: -1 | 1) {
-    setStops((list) => {
-      const next = [...list];
-      const [item] = next.splice(index, 1);
-      next.splice(index + delta, 0, item!);
-      return next;
-    });
+    const next = [...stops];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item!);
+    edit({ stops: next });
   }
 
   async function plan() {
     if (!canPlan || !destination) return;
     setBusy('planning');
     setError(null);
+    const from = originMode === 'current' ? gps : null;
     try {
       const body = {
         origin:
@@ -130,8 +112,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
         avoidHighways,
       };
       const res = await apiPost<PlanResponse>('/trips/plan/manual', body);
-      setResult(res);
-      onPlan(res.plan);
+      dispatch({ type: 'manual/result', result: res, plannedFrom: from });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Planning failed. Please try again.');
     } finally {
@@ -158,9 +139,52 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
   return (
     <section className="planner" aria-labelledby="planner-title">
       <h2 id="planner-title">Plan a trip</h2>
-      {prefill && (prefill.destination || prefill.stops.length > 0) && (
+      {state.pendingTransfer && (
+        <div className="transfer-offer" role="status">
+          <p>
+            The AI planner has a trip you could copy here, but you have already changed this form.
+            Replace your changes with the AI plan?
+          </p>
+          <div className="button-row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => dispatch({ type: 'transfer/accept' })}
+            >
+              Replace with the AI plan
+            </button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => dispatch({ type: 'transfer/decline' })}
+            >
+              Keep my changes
+            </button>
+          </div>
+        </div>
+      )}
+      {!state.pendingTransfer && draft.edited && aiPlan && (
         <p className="field-hint">
-          Filled in with what the AI planner had already found. Check it and complete the rest.
+          <button
+            type="button"
+            className="link"
+            onClick={() =>
+              dispatch({
+                type: 'transfer/apply',
+                workflowId: aiPlan.workflowId,
+                prefill: aiPlan.prefill,
+              })
+            }
+          >
+            Use the AI plan again
+          </button>{' '}
+          (replaces your changes)
+        </p>
+      )}
+      {draft.sourceKey && !draft.edited && (
+        <p className="field-hint" data-testid="ai-prefill-note">
+          Filled in with the trip from the AI planner. Check it, change anything you like, then plan
+          the route. Nothing is saved until you confirm.
         </p>
       )}
 
@@ -173,7 +197,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
             aria-checked={originMode === 'current'}
             className={originMode === 'current' ? 'on' : ''}
             onClick={() => {
-              setOriginMode('current');
+              edit({ originMode: 'current' });
               if (loc.status === 'idle') location.request();
             }}
           >
@@ -184,7 +208,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
             role="radio"
             aria-checked={originMode === 'place'}
             className={originMode === 'place' ? 'on' : ''}
-            onClick={() => setOriginMode('place')}
+            onClick={() => edit({ originMode: 'place' })}
           >
             Choose a place
           </button>
@@ -217,7 +241,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
           <PlaceInput
             label="Starting point"
             value={origin}
-            onChange={setOrigin}
+            onChange={(o) => edit({ origin: o })}
             bias={searchBias}
             resolveArea
             placeholder="Search for a place or address"
@@ -288,7 +312,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
                 <button
                   type="button"
                   aria-label={`Remove stop ${i + 1}`}
-                  onClick={() => setStops((list) => list.filter((x) => x.key !== s.key))}
+                  onClick={() => edit({ stops: stops.filter((x) => x.key !== s.key) })}
                 >
                   ✕
                 </button>
@@ -305,7 +329,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
           type="button"
           className="secondary"
           disabled={stops.length >= MAX_STOPS}
-          onClick={() => setStops((list) => [...list, newStop()])}
+          onClick={() => edit({ stops: [...stops, newStop()] })}
         >
           + Add a stop
         </button>
@@ -318,7 +342,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
         <PlaceInput
           label="Destination"
           value={destination}
-          onChange={setDestination}
+          onChange={(d) => edit({ destination: d })}
           bias={searchBias}
           resolveArea={needArea}
           placeholder="Where are you going?"
@@ -331,7 +355,7 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
           <input
             type="checkbox"
             checked={avoidTolls}
-            onChange={(e) => setAvoidTolls(e.target.checked)}
+            onChange={(e) => edit({ avoidTolls: e.target.checked })}
           />
           Avoid tolls
         </label>
@@ -339,15 +363,30 @@ export function ManualPlanner({ location, onPlan, onSaved, prefill }: Props) {
           <input
             type="checkbox"
             checked={avoidHighways}
-            onChange={(e) => setAvoidHighways(e.target.checked)}
+            onChange={(e) => edit({ avoidHighways: e.target.checked })}
           />
           Avoid highways
         </label>
       </fieldset>
 
-      <button type="button" className="primary" disabled={!canPlan} onClick={plan}>
-        {busy === 'planning' ? 'Planning route…' : result ? 'Plan again' : 'Plan route'}
-      </button>
+      <div className="button-row">
+        <button type="button" className="primary" disabled={!canPlan} onClick={plan}>
+          {busy === 'planning' ? 'Planning route…' : result ? 'Plan again' : 'Plan route'}
+        </button>
+        {!isEmpty && (
+          <button
+            type="button"
+            className="link"
+            disabled={!!busy}
+            onClick={() => {
+              setError(null);
+              dispatch({ type: 'manual/reset' });
+            }}
+          >
+            Clear form
+          </button>
+        )}
+      </div>
 
       {error && (
         <p className="error" role="alert">

@@ -138,7 +138,12 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
   // Times are resolved by the backend in the user's time zone (DEC-25).
   let departureAt = input.now;
   if (proposal.departure) {
-    const r = resolveTime(toSpec(proposal.departure), input.now, input.timeZone);
+    // A departure is a moment, never a trip length.
+    const spec = toSpec(proposal.departure);
+    const r =
+      spec.kind === 'duration'
+        ? ({ ok: false, reason: 'invalid_time' } as const)
+        : resolveTime(spec, input.now, input.timeZone);
     if (!r.ok) {
       return {
         kind: 'clarification',
@@ -152,7 +157,7 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
   }
   let deadlineAt: Date | null = null;
   if (proposal.deadline) {
-    const r = resolveTime(toSpec(proposal.deadline), input.now, input.timeZone);
+    const r = resolveTime(toSpec(proposal.deadline), input.now, input.timeZone, departureAt);
     if (!r.ok) {
       return {
         kind: 'clarification',
@@ -265,9 +270,9 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
 }
 
 export function toSpec(t: NonNullable<SaveTripArgs['deadline']>): TimeSpec {
-  return t.kind === 'relative'
-    ? { kind: 'relative', minutes: t.minutes! }
-    : { kind: 'clock', time: t.time!, day: t.day! };
+  return t.kind === 'clock'
+    ? { kind: 'clock', time: t.time!, day: t.day! }
+    : { kind: t.kind, minutes: t.minutes! };
 }
 
 export { ToolUsageError };

@@ -92,10 +92,12 @@ Full list with comments: [server/.env.example](server/.env.example),
 npm test                     # unit + integration tests (harinav_test database; fake providers, no paid calls)
 npm run typecheck            # TypeScript checks for server and client
 npm run test:live -w server  # LIVE Google + OpenAI tests with your real keys (about 6 Google calls, 4 OpenAI requests)
-npm run e2e                  # browser journeys with Playwright against the running app (live Google)
+npm run e2e                  # browser journeys with Playwright against the running app (live Google and OpenAI,
+                             # except e2e/planner-state.spec.ts, which mocks the API: no paid calls)
 ```
 
-Model comparison (live OpenAI, fixture maps, about USD 0.03 a run): `cd server && npx tsx eval/compareModels.ts`.
+Model comparison (live OpenAI, fixture maps, about USD 0.03 a run): `cd server && npx tsx eval/compareModels.ts`
+(`EVAL_MODELS`, `EVAL_REPEATS` and `EVAL_SCENARIOS` choose models, repeats and scenarios).
 
 The first `npm run e2e` needs a browser: `npx playwright install chromium`.
 Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).

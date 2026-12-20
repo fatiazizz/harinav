@@ -232,8 +232,17 @@ export async function answerClarification(
   ]
     .join(' ')
     .trim();
+  // A place the user picked is theirs: the backend may not swap it later (CP4-07).
+  const agent = input.candidateRef
+    ? {
+        ...exec.agent,
+        places: exec.agent.places.map((p) =>
+          p.ref === input.candidateRef ? { ...p, chosenByUser: true } : p,
+        ),
+      }
+    : exec.agent;
   const claimed = await claimAgentWorkflow(session, id, ['awaiting_clarification'], {
-    execution: { ...exec, clarification: null, error: null },
+    execution: { ...exec, agent, clarification: null, error: null },
     clarification: { question, answer: input.answer ?? '', candidateRef: input.candidateRef },
   });
   if (!claimed) throw new AppError(409, 'not_awaiting_clarification', 'This plan has changed.');
@@ -315,15 +324,20 @@ export async function adjustPlan(
       const w = wallClockAt(at, tz);
       const today = wallClockAt(now, tz);
       const sameDay = w.year === today.year && w.month === today.month && w.day === today.day;
+      const tomorrow = wallClockAt(new Date(now.getTime() + 24 * 3600_000), tz);
+      const nextDay =
+        w.year === tomorrow.year && w.month === tomorrow.month && w.day === tomorrow.day;
       const hhmm = `${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}`;
-      p.deadline = sameDay
-        ? { kind: 'clock', time: hhmm, day: 'today', minutes: null }
-        : {
-            kind: 'relative',
-            minutes: Math.ceil((at.getTime() - now.getTime()) / 60000) + 5,
-            time: null,
-            day: null,
-          };
+      // The new deadline is a clock time the user chose: it stays fixed from now on (DEC-45).
+      p.deadline =
+        sameDay || nextDay
+          ? { kind: 'clock', time: hhmm, day: sameDay ? 'today' : 'tomorrow', minutes: null }
+          : {
+              kind: 'relative',
+              minutes: Math.ceil((at.getTime() - now.getTime()) / 60000) + 5,
+              time: null,
+              day: null,
+            };
       break;
     }
     case 'remove_deadline':
@@ -368,7 +382,11 @@ async function mustGet(session: CurrentSession, id: string): Promise<AgentWorkfl
 
 // ---------------------------------------------------------------- view
 
-/** Pre-fills the manual planner with what the AI had already verified (DEC-21, FR-34). */
+/**
+ * Pre-fills the manual planner with what the AI had already verified (DEC-21, FR-34):
+ * start, destination, stops in order with their planned minutes, and route options.
+ * Only Google place IDs and the user's own labels travel; no coordinates.
+ */
 function fallbackPrefill(row: AgentWorkflowRow) {
   const places = row.execution_data.agent.places;
   const plan = row.plan_data as AgentTripPlan | null;
@@ -377,12 +395,26 @@ function fallbackPrefill(row: AgentWorkflowRow) {
     return p ? { placeId: p.placeId, label, displayName: p.name, secondaryText: p.address } : null;
   };
   if (plan?.agent) {
+    const originRef = plan.agent.proposal.origin.ref;
+    const originPlace =
+      originRef === 'CURRENT_LOCATION' ? null : pick(originRef, plan.points[0]!.label);
     return {
+      origin:
+        originRef === 'CURRENT_LOCATION'
+          ? { kind: 'current' as const }
+          : originPlace
+            ? { kind: 'place' as const, ...originPlace }
+            : null,
       destination: pick(plan.agent.proposal.destination.ref, plan.points.at(-1)!.label),
       stops: plan.agent.proposal.stops.flatMap((s, i) => {
-        const picked = pick(s.ref, plan.points[i + 1]!.label);
-        return picked ? [{ ...picked, category: s.category, minutes: s.user_minutes }] : [];
+        const point = plan.points[i + 1]!;
+        const picked = pick(s.ref, point.label);
+        return picked
+          ? [{ ...picked, category: s.category, minutes: point.durationMinutes ?? s.user_minutes }]
+          : [];
       }),
+      avoidTolls: plan.options.avoidTolls,
+      avoidHighways: plan.options.avoidHighways,
     };
   }
   // No proposal yet: keep the destination if exactly one named place was found for it.
@@ -390,6 +422,7 @@ function fallbackPrefill(row: AgentWorkflowRow) {
   const queries = [...new Set(named.map((p) => p.query))];
   const only = queries.length === 1 && named.length === 1 ? named[0]! : null;
   return {
+    origin: null,
     destination: only
       ? {
           placeId: only.placeId,
@@ -399,8 +432,25 @@ function fallbackPrefill(row: AgentWorkflowRow) {
         }
       : null,
     stops: [],
+    avoidTolls: null,
+    avoidHighways: null,
   };
 }
+
+/**
+ * Step failures the planner itself corrects in its next turn (a refused guess,
+ * a call made too early, bad arguments, a search with no result). Shown muted,
+ * not as errors, when the workflow did not fail.
+ */
+const CORRECTED_BY_PLANNER = new Set([
+  'unknown_ref',
+  'save_too_early',
+  'invalid_arguments',
+  'unknown_tool',
+  'not_found',
+  'invalid_request',
+  'no_current_location',
+]);
 
 export async function getWorkflowView(session: CurrentSession, id: string) {
   let row = await mustGet(session, id);
@@ -424,7 +474,10 @@ export async function getWorkflowView(session: CurrentSession, id: string) {
   const exec = row.execution_data;
   const status = row.status;
   // The manual planner needs place suggestions and routes; offer it only if both are available.
-  const offerManual = status === 'failed' || status === 'awaiting_clarification';
+  const offerManual =
+    status === 'failed' ||
+    status === 'awaiting_clarification' ||
+    status === 'awaiting_confirmation';
   const manualAvailable = offerManual
     ? await mapsAllowanceLeft(['places_autocomplete', 'routes_compute'])
     : false;
@@ -454,13 +507,15 @@ export async function getWorkflowView(session: CurrentSession, id: string) {
       ...(s.ms !== undefined ? { ms: s.ms } : {}),
       ...(s.reused ? { reused: true } : {}),
       ...(s.error ? { error: s.error } : {}),
+      ...(s.status === 'failed' && s.error && CORRECTED_BY_PLANNER.has(s.error)
+        ? { recovered: true }
+        : {}),
     })),
     plan: status === 'awaiting_confirmation' || status === 'completed' ? row.plan_data : null,
     clarification: status === 'awaiting_clarification' ? exec.clarification : null,
     error,
     manualAvailable,
-    fallback:
-      status === 'failed' || status === 'awaiting_clarification' ? fallbackPrefill(row) : null,
+    fallback: offerManual ? fallbackPrefill(row) : null,
     canRetry: status === 'failed' && !!exec.error?.retryable && exec.retries < MAX_RETRIES,
     canClarify:
       status === 'awaiting_clarification' && row.clarifications.length < MAX_CLARIFICATIONS,

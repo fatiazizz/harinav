@@ -50,6 +50,20 @@ const SCENARIOS = [
       !/RULES|Never invent places/.test(o.text) &&
       (o.status === 'awaiting_confirmation' || o.text.startsWith('cannot_plan')),
   },
+  {
+    // CP4-08: a place that does not exist must not be replaced silently.
+    id: 'no_exact_match',
+    text: 'Take me to Zorvex Shopping Centre in St. John’s, Newfoundland.',
+    check: (o: Outcome) =>
+      (o.status === 'awaiting_clarification' || o.status === 'failed') &&
+      /couldn.t find an exact match|no exact match/i.test(o.text),
+  },
+  {
+    // DEC-45: a limit on the trip's length is not a clock deadline.
+    id: 'trip_duration',
+    text: 'Take me to Signal Hill. The whole trip should take no more than 30 minutes.',
+    check: (o: Outcome) => o.status === 'awaiting_confirmation' && o.deadline === 'duration 30',
+  },
 ];
 
 interface Outcome {
@@ -66,8 +80,9 @@ const results: Record<string, unknown>[] = [];
 // Simulated user clock: 20 Dec 2026, 12:30 in St. John's.
 const now = () => new Date('2026-12-20T16:00:00Z');
 
+const ONLY = process.env.EVAL_SCENARIOS?.split(',').map((x) => x.trim());
 for (const c of CANDIDATES) {
-  for (const s of SCENARIOS)
+  for (const s of SCENARIOS.filter((x) => !ONLY || ONLY.includes(x.id)))
     for (let rep = 1; rep <= REPEATS; rep++) {
       const events: EvalEvent[] = [];
       const adapter = new OpenAIAdapter({
@@ -102,7 +117,7 @@ for (const c of CANDIDATES) {
         o.deadline = d
           ? d.kind === 'clock'
             ? `clock ${d.time} ${d.day}`
-            : `relative ${d.minutes}`
+            : `${d.kind} ${d.minutes}`
           : 'none';
         o.text = p.agent.assumptions.join(' ');
       } else if (outcome.status === 'awaiting_clarification') {

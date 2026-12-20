@@ -153,6 +153,12 @@ export interface AgentTripPlan extends TripPlan {
   agent: {
     assumptions: string[];
     feasibility: Feasibility;
+    /** What the user said about arrival (DEC-45). */
+    deadline:
+      | { kind: 'clock'; time: string; day: 'today' | 'tomorrow' }
+      | { kind: 'relative'; minutes: number }
+      | { kind: 'duration'; minutes: number }
+      | null;
     appliedPreferences: {
       key: string;
       value: boolean | number | string;
@@ -168,6 +174,15 @@ export interface PrefillPlace {
   label: string;
   displayName: string;
   secondaryText: string;
+}
+
+/** What the AI planner hands to the manual planner (DEC-21): place IDs and labels, no coordinates. */
+export interface ManualPrefill {
+  origin: { kind: 'current' } | ({ kind: 'place' } & PrefillPlace) | null;
+  destination: PrefillPlace | null;
+  stops: (PrefillPlace & { category: StopCategory; minutes: number | null })[];
+  avoidTolls: boolean | null;
+  avoidHighways: boolean | null;
 }
 
 export interface WorkflowView {
@@ -188,6 +203,8 @@ export interface WorkflowView {
     ms?: number;
     reused?: boolean;
     error?: string;
+    /** The planner corrected this itself (e.g. a search sent before its route); not an error. */
+    recovered?: boolean;
   }[];
   plan: AgentTripPlan | null;
   clarification: {
@@ -202,10 +219,7 @@ export interface WorkflowView {
   } | null;
   /** False when the map services the manual planner needs have reached today's limit. */
   manualAvailable: boolean;
-  fallback: {
-    destination: PrefillPlace | null;
-    stops: (PrefillPlace & { category: StopCategory; minutes: number | null })[];
-  } | null;
+  fallback: ManualPrefill | null;
   canRetry: boolean;
   canClarify: boolean;
   timing: { turns: number; aiMs: number };

@@ -1,0 +1,331 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  type Dispatch,
+  type ReactNode,
+} from 'react';
+import {
+  ApiError,
+  apiGet,
+  type LatLng,
+  type ManualPrefill,
+  type PlanResponse,
+  type StopCategory,
+  type TripPlan,
+  type WorkflowView,
+} from '../../api/client';
+import type { PickedPlace } from '../manual-planner/PlaceInput';
+
+/**
+ * Shared planner state (CP4 fix CP4-02).
+ *
+ * The two planners ("Ask HariNav (AI)" and "Plan it myself") used to keep their
+ * state inside their own components, so switching tabs destroyed an unfinished
+ * trip. Both drafts now live here, above the tabs, and survive tab switches.
+ *
+ * Rules:
+ * - Switching tabs never calls the AI or Google: the AI draft keeps the workflow
+ *   id and its last view (refreshed from our own database only).
+ * - The AI planner's verified places can be copied into the manual planner
+ *   (place IDs and labels only). A manual draft the user has edited is never
+ *   overwritten silently: the user is asked first.
+ * - Nothing is ever confirmed or saved from here.
+ * - Memory only: nothing is written to the browser's storage, so a reload,
+ *   a new session or a sign-out starts empty.
+ */
+
+export interface StopDraft {
+  key: string;
+  place: PickedPlace | null;
+  category: StopCategory;
+  minutes: string;
+}
+
+export interface ManualDraft {
+  originMode: 'current' | 'place';
+  origin: PickedPlace | null;
+  destination: PickedPlace | null;
+  stops: StopDraft[];
+  avoidTolls: boolean;
+  avoidHighways: boolean;
+  /** The last planned route for exactly these inputs; cleared by any change. */
+  result: PlanResponse | null;
+  /** The GPS fix a "current location" plan was made from. */
+  plannedFrom: LatLng | null;
+  /** True once the user changed anything by hand since the last fill or reset. */
+  edited: boolean;
+  /** Which AI hand-over filled this draft (workflow id + content signature). */
+  sourceKey: string | null;
+}
+
+export interface AiDraft {
+  text: string;
+  answer: string;
+  workflow: WorkflowView | null;
+}
+
+/** An AI hand-over that could not be applied because the manual draft was edited. */
+export interface PendingTransfer {
+  key: string;
+  prefill: ManualPrefill;
+}
+
+export interface PlannerState {
+  mode: 'ai' | 'manual';
+  ai: AiDraft;
+  manual: ManualDraft;
+  pendingTransfer: PendingTransfer | null;
+  /** Hand-overs the user chose not to apply (so they are not offered again). */
+  declinedKey: string | null;
+}
+
+export type ManualPatch = Partial<
+  Pick<
+    ManualDraft,
+    'originMode' | 'origin' | 'destination' | 'stops' | 'avoidTolls' | 'avoidHighways'
+  >
+>;
+
+export type PlannerAction =
+  | { type: 'mode'; mode: 'ai' | 'manual' }
+  | { type: 'ai/text'; text: string }
+  | { type: 'ai/answer'; answer: string }
+  | { type: 'ai/workflow'; workflow: WorkflowView | null }
+  | { type: 'ai/patchPlan'; plan: WorkflowView['plan'] }
+  | { type: 'ai/reset' }
+  | { type: 'manual/edit'; patch: ManualPatch }
+  /** A change the app made, not the user (e.g. location failed): not an "edit". */
+  | { type: 'manual/auto'; patch: ManualPatch }
+  | { type: 'manual/result'; result: PlanResponse; plannedFrom: LatLng | null }
+  | { type: 'manual/invalidate' }
+  | { type: 'manual/reset' }
+  /** Hand the AI planner's places to the manual planner and switch to it. */
+  | { type: 'transfer'; workflowId: string; prefill: ManualPrefill }
+  /** The user explicitly asked for the AI plan again (replaces their edits). */
+  | { type: 'transfer/apply'; workflowId: string; prefill: ManualPrefill }
+  | { type: 'transfer/accept' }
+  | { type: 'transfer/decline' }
+  | { type: 'resetAll' };
+
+export const emptyManual = (): ManualDraft => ({
+  originMode: 'current',
+  origin: null,
+  destination: null,
+  stops: [],
+  avoidTolls: false,
+  avoidHighways: false,
+  result: null,
+  plannedFrom: null,
+  edited: false,
+  sourceKey: null,
+});
+
+export const initialPlannerState = (): PlannerState => ({
+  mode: 'ai',
+  ai: { text: '', answer: '', workflow: null },
+  manual: emptyManual(),
+  pendingTransfer: null,
+  declinedKey: null,
+});
+
+export const newStop = (): StopDraft => ({
+  key: crypto.randomUUID(),
+  place: null,
+  category: 'other',
+  minutes: '',
+});
+
+/** True when the prefill carries anything worth copying. */
+export function hasContent(p: ManualPrefill | null | undefined): p is ManualPrefill {
+  return !!p && (!!p.destination || p.stops.length > 0 || p.origin?.kind === 'place');
+}
+
+export function transferKey(workflowId: string, prefill: ManualPrefill) {
+  return `${workflowId}:${JSON.stringify(prefill)}`;
+}
+
+/** Builds a manual draft from the AI hand-over. */
+export function draftFromPrefill(p: ManualPrefill, sourceKey: string): ManualDraft {
+  const place = (x: {
+    placeId: string;
+    label: string;
+    displayName: string;
+    secondaryText: string;
+  }) => ({
+    placeId: x.placeId,
+    label: x.label,
+    displayName: x.displayName,
+    secondaryText: x.secondaryText,
+  });
+  return {
+    ...emptyManual(),
+    originMode: p.origin?.kind === 'place' ? 'place' : 'current',
+    origin: p.origin?.kind === 'place' ? place(p.origin) : null,
+    destination: p.destination ? place(p.destination) : null,
+    stops: p.stops.map((s) => ({
+      key: crypto.randomUUID(),
+      place: place(s),
+      category: s.category,
+      minutes: s.minutes ? String(s.minutes) : '',
+    })),
+    avoidTolls: p.avoidTolls ?? false,
+    avoidHighways: p.avoidHighways ?? false,
+    sourceKey,
+  };
+}
+
+/** What the AI planner can hand over right now, if anything. */
+export function aiHandOver(ai: AiDraft): { workflowId: string; prefill: ManualPrefill } | null {
+  const w = ai.workflow;
+  if (!w || w.status === 'processing' || !hasContent(w.fallback)) return null;
+  return { workflowId: w.id, prefill: w.fallback };
+}
+
+function applyTransfer(
+  state: PlannerState,
+  workflowId: string,
+  prefill: ManualPrefill,
+): PlannerState {
+  const key = transferKey(workflowId, prefill);
+  if (state.manual.sourceKey === key) return { ...state, pendingTransfer: null };
+  if (!state.manual.edited) {
+    return { ...state, manual: draftFromPrefill(prefill, key), pendingTransfer: null };
+  }
+  // The user has their own edits: ask, never overwrite silently.
+  if (state.declinedKey === key) return state;
+  return { ...state, pendingTransfer: { key, prefill } };
+}
+
+export function plannerReducer(state: PlannerState, action: PlannerAction): PlannerState {
+  switch (action.type) {
+    case 'mode': {
+      const next = { ...state, mode: action.mode };
+      // Moving to the manual tab takes over the AI planner's places when that is safe.
+      const handOver = action.mode === 'manual' ? aiHandOver(state.ai) : null;
+      return handOver ? applyTransfer(next, handOver.workflowId, handOver.prefill) : next;
+    }
+    case 'transfer':
+      return applyTransfer({ ...state, mode: 'manual' }, action.workflowId, action.prefill);
+    case 'transfer/apply': {
+      const key = transferKey(action.workflowId, action.prefill);
+      return { ...state, manual: draftFromPrefill(action.prefill, key), pendingTransfer: null };
+    }
+    case 'transfer/accept':
+      if (!state.pendingTransfer) return state;
+      return {
+        ...state,
+        manual: draftFromPrefill(state.pendingTransfer.prefill, state.pendingTransfer.key),
+        pendingTransfer: null,
+      };
+    case 'transfer/decline':
+      return state.pendingTransfer
+        ? { ...state, declinedKey: state.pendingTransfer.key, pendingTransfer: null }
+        : state;
+    case 'ai/text':
+      return { ...state, ai: { ...state.ai, text: action.text } };
+    case 'ai/answer':
+      return { ...state, ai: { ...state.ai, answer: action.answer } };
+    case 'ai/workflow':
+      return { ...state, ai: { ...state.ai, workflow: action.workflow } };
+    case 'ai/patchPlan':
+      return state.ai.workflow
+        ? { ...state, ai: { ...state.ai, workflow: { ...state.ai.workflow, plan: action.plan } } }
+        : state;
+    case 'ai/reset':
+      // Keeps the typed request so it can be edited and sent again.
+      return { ...state, ai: { ...state.ai, answer: '', workflow: null } };
+    case 'manual/edit':
+      return {
+        ...state,
+        manual: { ...state.manual, ...action.patch, result: null, plannedFrom: null, edited: true },
+        pendingTransfer: null,
+      };
+    case 'manual/auto':
+      return {
+        ...state,
+        manual: { ...state.manual, ...action.patch, result: null, plannedFrom: null },
+      };
+    case 'manual/result':
+      return {
+        ...state,
+        manual: { ...state.manual, result: action.result, plannedFrom: action.plannedFrom },
+      };
+    case 'manual/invalidate':
+      return state.manual.result
+        ? { ...state, manual: { ...state.manual, result: null, plannedFrom: null } }
+        : state;
+    case 'manual/reset':
+      return { ...state, manual: emptyManual(), pendingTransfer: null };
+    case 'resetAll':
+      return initialPlannerState();
+  }
+}
+
+/** The plan to draw on the map for the visible planner. */
+export function visiblePlan(state: PlannerState): TripPlan | null {
+  if (state.mode === 'manual') return state.manual.result?.plan ?? null;
+  const w = state.ai.workflow;
+  return w?.status === 'awaiting_confirmation' ? w.plan : null;
+}
+
+const POLL_MS = 600;
+
+const Ctx = createContext<{ state: PlannerState; dispatch: Dispatch<PlannerAction> } | null>(null);
+
+export function PlannerProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(plannerReducer, undefined, initialPlannerState);
+  const workflow = state.ai.workflow;
+
+  // Follow a background AI run until it stops, whichever tab is open. Reads our
+  // own database only; never starts AI or Google work.
+  useEffect(() => {
+    if (!workflow || workflow.status !== 'processing') return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      apiGet<{ workflow: WorkflowView }>(`/workflows/${workflow.id}`)
+        .then((r) => !cancelled && dispatch({ type: 'ai/workflow', workflow: r.workflow }))
+        .catch((e: unknown) => {
+          if (cancelled) return;
+          const message = e instanceof ApiError ? e.message : 'Lost contact with the server.';
+          dispatch({
+            type: 'ai/workflow',
+            workflow: {
+              ...workflow,
+              status: 'failed',
+              error: { code: 'connection', message, retryable: false },
+            },
+          });
+        });
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [workflow]);
+
+  const value = useMemo(() => ({ state, dispatch }), [state]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function usePlanner() {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('usePlanner must be used inside <PlannerProvider>');
+  return v;
+}
+
+/** Re-reads an AI workflow from our server (database only). */
+export function useRefreshWorkflow() {
+  const { dispatch } = usePlanner();
+  return useCallback(
+    async (id: string) => {
+      const r = await apiGet<{ workflow: WorkflowView }>(`/workflows/${id}`);
+      dispatch({ type: 'ai/workflow', workflow: r.workflow });
+      return r.workflow;
+    },
+    [dispatch],
+  );
+}

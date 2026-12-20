@@ -191,6 +191,51 @@ describe('agent orchestrator: successful planning', () => {
     ]);
   });
 
+  it('a trip-length limit is counted from the departure, not from now (DEC-45)', async () => {
+    const model = new ScriptedModel([
+      tools(geocodeAvalon),
+      tools(
+        call(
+          'save_trip',
+          proposal({
+            // Leave at 14:00 local (16:00Z is 12:30 local), trip at most 30 min.
+            departure: { kind: 'clock', time: '14:00', day: 'today', minutes: null },
+            deadline: { kind: 'duration', minutes: 30, time: null, day: null },
+          }),
+        ),
+      ),
+    ]);
+    const out = await run(model, { text: 'Avalon Mall at 2 pm, trip no longer than 30 minutes' });
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    const f = out.plan.agent.feasibility;
+    expect(f).toMatchObject({ status: 'feasible', deadline: '2026-12-20T18:00:00.000Z' });
+    expect(out.plan.agent.deadline).toEqual({ kind: 'duration', minutes: 30 });
+  });
+
+  it('a departure can never be a trip length', async () => {
+    const model = new ScriptedModel([
+      tools(geocodeAvalon),
+      tools(
+        call(
+          'save_trip',
+          proposal({ departure: { kind: 'duration', minutes: 30, time: null, day: null } }),
+        ),
+      ),
+    ]);
+    const out = await run(model, { text: 'Take me to Avalon Mall' });
+    expect(out.status).toBe('awaiting_clarification');
+  });
+
+  it('distances from the user’s own position reach the model only as coarse bands (DEC-32)', async () => {
+    const model = new ScriptedModel(happyScript());
+    await run(model);
+    const seen = JSON.stringify(model.seen);
+    expect(seen).toMatch(
+      /km_from_reference\\?":\\?"(under 1 km|1-3 km|3-10 km|10-30 km|over 30 km)/,
+    );
+    expect(seen).not.toMatch(/km_from_reference\\?":\d/);
+  });
+
   it('asks again when the deadline has already passed (DEC-25)', async () => {
     const model = new ScriptedModel([
       tools(geocodeAvalon),
@@ -757,30 +802,65 @@ describe('agent tools: a wider pool along the route', () => {
 });
 
 describe('agent orchestrator: no guessed references', () => {
-  it('refuses a call that uses a ref returned in the same turn', async () => {
+  const geocodeMall = call('geocode_place', { query: 'the mall', near: 'CURRENT_LOCATION' });
+
+  it('refuses a same-turn place ref when the lookup offered a choice', async () => {
     const maps = new FixtureMaps();
     const guessed = call('compute_route', {
+      origin: 'CURRENT_LOCATION',
+      stops: [],
+      destination: 'place:2',
+      avoid_tolls: null,
+      avoid_highways: null,
+    });
+    const model = new ScriptedModel([
+      tools(geocodeMall, guessed),
+      (msgs) => {
+        expect(toolResult(msgs, guessed.id)).toMatchObject({ error: 'unknown_ref' });
+        return final({ kind: 'cannot_plan', message: 'stop', candidate_refs: [] });
+      },
+    ]);
+    const state = emptyState();
+    await run(model, { maps, state });
+    expect(maps.calls.filter((c) => c.method === 'computeRoute')).toHaveLength(0);
+    expect(state.steps.map((s) => [s.tool, s.error ?? 'ok'])).toEqual([
+      ['geocode_place', 'ok'],
+      ['compute_route', 'unknown_ref'],
+    ]);
+  });
+
+  it('accepts a same-turn ref when there was no choice (one match, one route), in dependency order', async () => {
+    const maps = new FixtureMaps();
+    const route = call('compute_route', {
       origin: 'CURRENT_LOCATION',
       stops: [],
       destination: 'place:1',
       avoid_tolls: null,
       avoid_highways: null,
     });
+    const grocery = call('search_nearby_places', {
+      category: 'grocery',
+      near: null,
+      along_route: 'route:1',
+      max_results: 3,
+    });
     const model = new ScriptedModel([
-      tools(geocodeAvalon, guessed),
+      // Listed out of order on purpose: the search first, then its inputs (UAT 19:37).
+      tools(grocery, route, geocodeAvalon),
       (msgs) => {
-        expect(toolResult(msgs, guessed.id)).toMatchObject({ error: 'unknown_ref' });
-        return tools(routeToAvalon);
+        expect(toolResult(msgs, route.id)).toMatchObject({ ref: 'route:1' });
+        expect(toolResult(msgs, grocery.id)).toHaveProperty('candidates');
+        return final({ kind: 'cannot_plan', message: 'stop', candidate_refs: [] });
       },
-      final({ kind: 'cannot_plan', message: 'stop', candidate_refs: [] }),
     ]);
     const state = emptyState();
     await run(model, { maps, state });
+    // One route calculation, never repeated.
     expect(maps.calls.filter((c) => c.method === 'computeRoute')).toHaveLength(1);
     expect(state.steps.map((s) => [s.tool, s.error ?? 'ok'])).toEqual([
       ['geocode_place', 'ok'],
-      ['compute_route', 'unknown_ref'],
       ['compute_route', 'ok'],
+      ['search_nearby_places', 'ok'],
     ]);
   });
 });

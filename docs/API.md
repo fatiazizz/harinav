@@ -89,6 +89,10 @@ table under `openai_requests`):
 - **Browser-side usage is separate:** the Maps JavaScript map (Dynamic Maps, 10,000 free loads a
   month, then $7 per 1,000) is billed per page load with the browser key; the server cannot count
   it. The key is restricted to localhost and the Maps JavaScript API.
+- **Cloud budget alerts are not spending limits.** A Google Cloud or OpenAI budget alert only sends
+  an email when spending passes a threshold; it does not stop calls. The hard limits are HariNav's
+  own daily caps above (and, on Google's side, any per-API quotas the owner sets in the console).
+- Usage and estimated cost are reported at every checkpoint (TEST_REPORT).
 - These caps protect against runaway use **by the app**. They do not protect a stolen key; that is
   why both keys are restricted by API (and the browser key by site) and kept out of the repository.
 - Ordinary automated tests cannot make paid calls (the real provider refuses to start in test mode
@@ -142,6 +146,12 @@ GET /api/places/autocomplete?q=Signal%20Hill&sessionToken=0b9c…&lat=47.56&lng=
 ```
 
 At most 5 suggestions. Show "Powered by Google" with them.
+
+**Ranking (CP4-04).** With `lat`/`lng`, the same Google request also returns each suggestion's
+distance from that point (no extra call and no Place Details). Suggestions within 25 km are
+re-ordered nearest first *among the positions they already hold*; all others keep Google's order.
+So a generic local search ("ymca") shows the closest branch first, while a search naming another
+city ("YMCA Hong Kong") is unchanged. The location bias is a preference, never a restriction.
 
 ### `GET /api/places/:placeId/area`
 
@@ -282,7 +292,9 @@ The state of a plan: the caller's own session or account only; otherwise `404`.
   - `budget_exhausted`, `turn_limit`, `provider_unavailable`, `interrupted`, `internal_error`: retryable
   - `provider_busy` (Google or OpenAI throttling for a moment): retryable
   - `daily_limit`, `provider_configuration`, `cannot_plan`, `model_refused`, `route_not_possible`: not retryable
-- `fallback` (when failed or asking): what the manual planner should start with (DEC-21), `{ destination, stops }`.
+- `fallback` (when failed, asking, or awaiting confirmation): what the manual planner should start with (DEC-21, CP4-02): `{ origin, destination, stops, avoidTolls, avoidHighways }`. `origin` is `{kind:"current"}`, `{kind:"place", placeId, label, displayName, secondaryText}` or `null`; each stop has `placeId, label, displayName, secondaryText, category, minutes` (the planned minutes); route options are `null` when unknown. Place IDs and labels only, never coordinates.
+- `steps[].recovered: true` marks a failed step the planner corrected itself (for example a search sent before its route); clients show it muted, not as an error.
+- `manualAvailable` is computed whenever `fallback` is present (failed, asking, awaiting confirmation).
 - `plan.agent.feasibility`: `no_deadline` | `feasible { deadline, spareMinutes }` | `infeasible { deadline, shortByMinutes, alternatives[] }`.
 - A run cut off by a server restart is reported as `failed` / `interrupted` and can be retried.
 

@@ -54,9 +54,18 @@ export function PlaceInput({
   // Rounded to about 1 km: the same area never triggers a new search.
   const biasKey = bias ? `${bias.lat.toFixed(2)},${bias.lng.toFixed(2)}` : '';
 
-  // Keep the box in sync when the parent replaces the value (e.g. reordering stops).
+  // Keep the box in sync when the parent replaces the value (e.g. reordering stops,
+  // "Clear form", or copying the AI plan). A value cleared because the user is typing
+  // keeps their text.
+  const clearedByTyping = useRef(false);
   useEffect(() => {
     if (value) setText(value.displayName);
+    else if (!clearedByTyping.current) {
+      setText('');
+      setSuggestions([]);
+      setOpen(false);
+    }
+    clearedByTyping.current = false;
   }, [value]);
 
   useEffect(() => {
@@ -159,7 +168,10 @@ export function PlaceInput({
           onChange={(e) => {
             setText(e.target.value);
             currentPick.current = null;
-            if (value) onChange(null);
+            if (value) {
+              clearedByTyping.current = true;
+              onChange(null);
+            }
           }}
           onKeyDown={onKeyDown}
           onFocus={() => suggestions.length > 0 && setOpen(true)}

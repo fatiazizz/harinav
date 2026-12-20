@@ -4,7 +4,7 @@ import { BudgetExhausted, PlanningBudget } from './budget.js';
 import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
 import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
 import { estimateCostUsd } from './pricing.js';
-import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v2.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v3.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,
@@ -92,8 +92,16 @@ const FAIL_MESSAGES: Record<string, string> = {
 };
 
 /** Plain words for steps the backend refused so the assistant could correct itself. */
+/** Dependency order for the calls of one turn. */
+const CALL_ORDER: Record<string, number> = {
+  geocode_place: 0,
+  compute_route: 1,
+  search_nearby_places: 2,
+  estimate_stop_duration: 3,
+};
+
 const USAGE_SUMMARIES: Record<string, string> = {
-  unknown_ref: 'Skipped: it needed a result from an earlier step first',
+  unknown_ref: 'Held back until an earlier step finished (corrected automatically)',
   no_current_location: 'Skipped: your current location is not available',
 };
 
@@ -195,17 +203,33 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   /** Runs the pending calls. Returns an outcome if the workflow must stop. */
   /** Refs the model has seen: a call may only use refs returned before its turn. */
   let seenRefs = new Set<string>();
+  let sameTurnRefs = new Set<string>();
   const knownRefs = () =>
     new Set([...state.places.map((p) => p.ref), ...state.routes.map((r) => r.ref)]);
 
   const executePending = async (): Promise<RunOutcome | null> => {
     seenRefs = knownRefs();
+    sameTurnRefs = new Set();
     const calls = [...transcript.pending];
     const saveCalls = calls.filter((c) => c.function.name === 'save_trip');
-    const others = calls.filter((c) => c.function.name !== 'save_trip');
+    // Run in dependency order (places, then routes, then searches along them), so a
+    // call is not refused just because the model listed it before its input.
+    const others = calls
+      .filter((c) => c.function.name !== 'save_trip')
+      .map((c, i) => ({ c, i, rank: CALL_ORDER[c.function.name] ?? 9 }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map((x) => x.c);
     for (const call of others) {
+      const before = knownRefs();
       const outcome = await executeCall(call);
       if (outcome) return outcome;
+      // A ref made earlier in this turn may be used only when there was no choice to
+      // make: a call that produced exactly one place, or one route.
+      const created = [...knownRefs()].filter((r) => !before.has(r));
+      for (const kind of ['place:', 'route:']) {
+        const made = created.filter((r) => r.startsWith(kind));
+        if (made.length === 1) sameTurnRefs.add(made[0]!);
+      }
     }
     // A plan may only use places the model has already seen: save_trip sent together
     // with searches would pick refs blindly, so it is refused and must come next turn.
@@ -317,7 +341,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   /** Refuses a call that uses a ref returned in the same turn (a guess, not a choice). */
   const usesUnseenRef = (call: ModelToolCall): boolean => {
     const refs = call.function.arguments.match(/\b(?:place|route):\d{1,3}\b/g) ?? [];
-    const unseen = refs.find((r) => !seenRefs.has(r));
+    const unseen = refs.find((r) => !seenRefs.has(r) && !sameTurnRefs.has(r));
     if (!unseen) return false;
     const s = step(call.function.name);
     s.status = 'failed';
@@ -420,7 +444,10 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         answer(call, { status: 'needs_clarification' });
         return { status: 'awaiting_clarification', question: result.message, candidates: [] };
       }
-      s.summary = 'Plan proposed: waiting for your confirmation';
+      const t = result.plan.totals;
+      s.summary =
+        `Final route with all stops: ${(t.distanceMeters / 1000).toFixed(1)} km, ` +
+        `${Math.round(t.drivingSeconds / 60)} min driving. Plan checked: waiting for your confirmation`;
       answer(call, { status: 'awaiting_user_confirmation' });
       if (autoNote) result.plan.agent.notes.push(autoNote);
       return { status: 'awaiting_confirmation', plan: result.plan };

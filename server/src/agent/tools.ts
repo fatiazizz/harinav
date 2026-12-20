@@ -8,7 +8,7 @@ import {
 import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
-import { escapeText } from './prompts/tripPlanner.v2.js';
+import { escapeText } from './prompts/tripPlanner.v3.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
 
@@ -26,6 +26,8 @@ export interface PlaceEntry {
   query?: string;
   /** For places found along a route: which search, and where they sit on that route. */
   along?: { routeRef: string; category: string; alongM: number; offM: number };
+  /** The user picked this place themselves (a clarification answer): never swapped. */
+  chosenByUser?: boolean;
 }
 
 export interface RouteEntry {
@@ -144,13 +146,29 @@ function safeDecode(encoded: string): LatLng[] {
   }
 }
 
-function candidatesForModel(places: PlaceEntry[], from: LatLng | undefined) {
+/**
+ * Distance from the reference point, as the model sees it. Measured from the
+ * user's own position it is only a coarse band: exact distances to several
+ * known addresses would let anyone reading the AI request work out where the
+ * user is (DEC-32 location minimisation).
+ */
+function distanceForModel(from: LatLng, to: LatLng, fromUser: boolean): number | string {
+  const m = haversineMeters(from, to);
+  if (!fromUser) return km(m);
+  if (m < 1000) return 'under 1 km';
+  if (m < 3000) return '1-3 km';
+  if (m < 10_000) return '3-10 km';
+  if (m < 30_000) return '10-30 km';
+  return 'over 30 km';
+}
+
+function candidatesForModel(places: PlaceEntry[], from: LatLng | undefined, fromUser: boolean) {
   return places.map((p) => ({
     ref: p.ref,
     name: clean(p.name),
     address: clean(p.address),
     types: p.types.slice(0, 3),
-    ...(from ? { km_from_reference: km(haversineMeters(from, p.location)) } : {}),
+    ...(from ? { km_from_reference: distanceForModel(from, p.location, fromUser) } : {}),
     ...(p.openNow !== undefined ? { open_now: p.openNow } : {}),
   }));
 }
@@ -178,7 +196,7 @@ export async function runTool(
       );
       return {
         result: places.length
-          ? { candidates: candidatesForModel(places, near) }
+          ? { candidates: candidatesForModel(places, near, a.near === 'CURRENT_LOCATION') }
           : { candidates: [], note: 'No place found. Do not invent one.' },
         summary: `Searched for “${clean(a.query, 60)}”: ${places.length} result(s)`,
       };
@@ -238,17 +256,19 @@ export async function runTool(
         ranked.every(({ pos }) => pos!.offRouteMeters > FAR_FROM_ROUTE_M);
       return {
         result: {
-          candidates: candidatesForModel(places, near ?? ctx.currentLocation ?? undefined).map(
-            (c) => {
-              const pos = positions.get(c.ref);
-              return pos
-                ? {
-                    ...c,
-                    km_off_route: km(pos.offRouteMeters),
-                  }
-                : c;
-            },
-          ),
+          candidates: candidatesForModel(
+            places,
+            near ?? ctx.currentLocation ?? undefined,
+            near === undefined || a.near === 'CURRENT_LOCATION',
+          ).map((c) => {
+            const pos = positions.get(c.ref);
+            return pos
+              ? {
+                  ...c,
+                  km_off_route: km(pos.offRouteMeters),
+                }
+              : c;
+          }),
           ...(places.length === 0 ? { note: 'Nothing found. Do not invent a place.' } : {}),
           ...(allFar
             ? {
@@ -286,7 +306,10 @@ export async function runTool(
           driving_minutes: Math.round(route.durationSeconds / 60),
           traffic_aware: route.trafficAware,
         },
-        summary: `Route: ${km(route.distanceMeters)} km, ${Math.round(route.durationSeconds / 60)} min driving`,
+        summary:
+          a.stops.length === 0
+            ? `Direct route (first estimate, before stops): ${km(route.distanceMeters)} km, ${Math.round(route.durationSeconds / 60)} min driving`
+            : `Route with ${a.stops.length} stop(s): ${km(route.distanceMeters)} km, ${Math.round(route.durationSeconds / 60)} min driving`,
       };
     }
     case 'estimate_stop_duration': {

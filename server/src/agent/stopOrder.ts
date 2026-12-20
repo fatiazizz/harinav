@@ -9,7 +9,8 @@ import type { PlaceEntry } from './tools.js';
  * near the end, then a café near the start. When every stop came from such a
  * search on the same route and the picks go backwards, this chooses, from the
  * same verified candidates, the combination that keeps the user's order with the
- * least total detour. The order of the stops themselves never changes.
+ * least total detour. The order of the stops themselves never changes, and a
+ * place the user picked themselves is never swapped (CP4-07).
  */
 export function repairStopOrder(
   proposal: SaveTripArgs,
@@ -28,9 +29,12 @@ export function repairStopOrder(
 
   // Candidates for each stop: the same search (route and category) that gave the pick.
   const options = picked.map((p) =>
-    places.filter(
-      (c) => c.along?.routeRef === p!.along!.routeRef && c.along.category === p!.along!.category,
-    ),
+    p!.chosenByUser
+      ? [p!]
+      : places.filter(
+          (c) =>
+            c.along?.routeRef === p!.along!.routeRef && c.along.category === p!.along!.category,
+        ),
   );
   // Smallest total detour with positions that never go backwards (at most 5 × 5 options).
   let best: { cost: number; choice: PlaceEntry[] } | null = null;

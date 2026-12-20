@@ -171,7 +171,7 @@ describe('POST /api/trips/plan → GET /api/workflows/:id → POST /api/trips', 
     expect(count('llm_call')).toBe(4);
     expect(count('tool_call')).toBe(4);
     expect(count('workflow_outcome')).toBe(1);
-    expect(rows.every((r) => r.prompt_version === 'trip-planner@2')).toBe(true);
+    expect(rows.every((r) => r.prompt_version === 'trip-planner@3')).toBe(true);
     expect(JSON.stringify(rows)).not.toMatch(/Avalon|gas station|coffee shop/);
   });
 
@@ -498,5 +498,158 @@ describe('daily usage limits (cost controls)', () => {
     expect(wf.manualAvailable).toBe(false);
     expect(wf.error.message).not.toMatch(/plan this trip yourself/);
     expect(wf.error.message).toMatch(/try again after the reset/);
+  });
+});
+
+describe('hand-over to the manual planner (CP4-02, DEC-21)', () => {
+  it('a finished proposal hands over start, stops in order with their minutes, and route options', async () => {
+    const cookie = await guestCookie();
+    useModel(
+      happy({
+        avoid_tolls: true,
+        stops: [
+          { ref: 'place:2', label: 'gas', category: 'gas_station', user_minutes: 20 },
+          { ref: 'place:4', label: 'coffee', category: 'coffee', user_minutes: null },
+        ],
+      }),
+    );
+    const id = await plan(cookie);
+    const callsBefore = maps.calls.length;
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.status).toBe('awaiting_confirmation');
+    expect(wf.fallback).toEqual({
+      origin: { kind: 'current' },
+      destination: {
+        placeId: 'ChIJfixture_avalon',
+        label: 'Avalon Mall',
+        displayName: 'Avalon Mall',
+        secondaryText: expect.any(String),
+      },
+      stops: [
+        expect.objectContaining({ label: 'gas', category: 'gas_station', minutes: 20 }),
+        // The planned (estimated) minutes travel too, so the manual plan matches.
+        expect.objectContaining({ label: 'coffee', category: 'coffee', minutes: 10 }),
+      ],
+      avoidTolls: true,
+      avoidHighways: false,
+    });
+    // No coordinates in the hand-over, and reading it costs no map calls.
+    expect(JSON.stringify(wf.fallback)).not.toMatch(/47\.\d|52\.\d/);
+    await getWf(cookie, id);
+    expect(maps.calls.length).toBe(callsBefore);
+  });
+
+  it('follows the user’s adjustments (shortened stops)', async () => {
+    const cookie = await guestCookie();
+    useModel(happy({ deadline: { kind: 'relative', minutes: 30, time: null, day: null } }));
+    const id = await plan(cookie);
+    await post(cookie, `/api/workflows/${id}/adjust`, { action: 'shorten_stops' });
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.fallback.stops.map((s: { minutes: number }) => s.minutes)).toEqual([5, 5]);
+  });
+
+  it('a named start travels as a place, never as coordinates', async () => {
+    const cookie = await guestCookie();
+    useModel([
+      tools(geocodeAvalon(), call('geocode_place', { query: 'Signal Hill', near: null })),
+      tools(call('save_trip', proposal({ origin: { ref: 'place:2', label: 'Signal Hill' } }))),
+    ]);
+    const id = await plan(cookie, 'From Signal Hill to Avalon Mall', { location: null });
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.status).toBe('awaiting_confirmation');
+    expect(wf.fallback.origin).toMatchObject({
+      kind: 'place',
+      placeId: 'ChIJfixture_signal',
+      label: 'Signal Hill',
+    });
+  });
+});
+
+describe('failure recovery (CP4 review §3)', () => {
+  it('AI unavailable while maps work: the user keeps what was found and can plan manually', async () => {
+    const cookie = await guestCookie();
+    useModel([tools(geocodeAvalon()), new ProviderError('openai', 'unavailable')]);
+    const id = await plan(cookie);
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.status).toBe('failed');
+    expect(wf.error.retryable).toBe(true);
+    expect(wf.manualAvailable).toBe(true);
+    expect(wf.fallback.destination).toMatchObject({ placeId: 'ChIJfixture_avalon' });
+    expect(wf.request).toBe(MULTI);
+  });
+
+  it('maps unavailable too: manual planning is not offered', async () => {
+    const cookie = await guestCookie();
+    useModel([tools(geocodeAvalon()), new ProviderError('openai', 'unavailable')]);
+    const id = await plan(cookie);
+    await pool.query(
+      `INSERT INTO provider_usage_daily (sku, usage_day, call_count)
+       VALUES ('places_autocomplete', (now() AT TIME ZONE 'utc')::date, $1)`,
+      [env.MAPS_DAILY_CAP_AUTOCOMPLETE],
+    );
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.manualAvailable).toBe(false);
+  });
+
+  it('a failed or unfinished plan is never saved', async () => {
+    setFaultFixture({ tool: 'compute_route', mode: 'always' });
+    const cookie = await guestCookie();
+    useModel([tools(geocodeAvalon()), tools(routeToAvalon())]);
+    const id = await plan(cookie);
+    expect((await getWf(cookie, id)).body.workflow.status).toBe('failed');
+    const res = await post(cookie, '/api/trips', { workflowId: id });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const trips = await pool.query('SELECT count(*)::int AS n FROM trips');
+    expect(trips.rows[0].n).toBe(0);
+  });
+
+  it('steps the planner corrected itself are marked as recovered, not as errors', async () => {
+    const cookie = await guestCookie();
+    const guess = call('compute_route', {
+      origin: 'CURRENT_LOCATION',
+      stops: [],
+      destination: 'place:2',
+      avoid_tolls: null,
+      avoid_highways: null,
+    });
+    useModel([
+      tools(call('geocode_place', { query: 'the mall', near: 'CURRENT_LOCATION' }), guess),
+      tools(call('save_trip', proposal())),
+    ]);
+    const id = await plan(cookie, 'Take me to the mall');
+    const wf = (await getWf(cookie, id)).body.workflow;
+    expect(wf.status).toBe('awaiting_confirmation');
+    expect(wf.steps[1]).toMatchObject({ status: 'failed', error: 'unknown_ref', recovered: true });
+  });
+
+  it('fault injection cannot be switched on in production', async () => {
+    const { EnvSchema } = await import('../../src/config/env.js');
+    const base = { ...process.env, NODE_ENV: 'production', FAULT_INJECT: 'compute_route:once' };
+    expect(EnvSchema.safeParse(base).success).toBe(false);
+    expect(EnvSchema.safeParse({ ...base, FAULT_INJECT: undefined }).success).toBe(true);
+  });
+});
+
+describe('deadline rules (DEC-45)', () => {
+  it('an absolute deadline stays fixed when the plan changes; a relative one is counted from the new plan time', async () => {
+    const cookie = await guestCookie();
+    useModel(happy({ deadline: { kind: 'clock', time: '23:59', day: 'tomorrow', minutes: null } }));
+    const id = await plan(cookie);
+    const before = (await getWf(cookie, id)).body.workflow.plan.agent.feasibility.deadline;
+    const adj = await post(cookie, `/api/workflows/${id}/adjust`, {
+      action: 'skip_stop',
+      stopIndex: 0,
+    });
+    expect(adj.body.plan.agent.feasibility.deadline).toBe(before);
+
+    const cookie2 = await guestCookie();
+    useModel(happy({ deadline: { kind: 'relative', minutes: 90, time: null, day: null } }));
+    const id2 = await plan(cookie2);
+    const adj2 = await post(cookie2, `/api/workflows/${id2}/adjust`, {
+      action: 'skip_stop',
+      stopIndex: 0,
+    });
+    const p = adj2.body.plan;
+    expect(Date.parse(p.agent.feasibility.deadline)).toBe(Date.parse(p.computedAt) + 90 * 60_000);
   });
 });

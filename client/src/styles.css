@@ -424,6 +424,19 @@ button.link {
 .step--failed {
   color: var(--error);
 }
+.step--recovered {
+  color: var(--muted, #666);
+}
+.transfer-offer {
+  border: 1px solid #c9a227;
+  background: #fff8e1;
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.8rem;
+}
+.transfer-offer p {
+  margin: 0 0 0.4rem;
+}
 .clarify .question {
   font-weight: 600;
 }

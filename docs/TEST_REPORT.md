@@ -167,7 +167,7 @@ Bugs found and fixed in this phase:
 | Live evaluation | gpt-5.4-mini, prompt `trip-planner@2`, 4 scenarios × 3 | **12/12** (MODEL_SELECTION §8) |
 | Browser (live) | `npm run e2e`: 8 manual-planner and search tests + 2 AI journeys (two-stop plan → steps → confirm → saved; ambiguous request → question with candidates → "Plan it myself") | **10 passed** |
 | Browser (manual check by Claude) | Screenshot review of a live deadline conflict: alternatives shown, "Arrive by 3:55 PM instead" applied, confirm enabled | Looks and works as intended |
-| Not yet | **Owner's personal UAT of AI planning** | Pending (CP4 review) |
+| Owner | **Owner's personal UAT of AI planning** | Done at the CP4 review: see "Owner UAT of AI planning" below |
 
 Bugs found and fixed in this phase (all from live runs):
 - The model guessed references (route and save in the same turn as searches).
@@ -179,7 +179,9 @@ Bugs found and fixed in this phase (all from live runs):
 - Alarming wording on refused steps.
 - The evaluation fixture's California route line.
 
-### UAT-002 — AI planning stopped by a daily limit during the owner's CP4 testing (fixed)
+### CP4-01 — AI planning stopped by a daily limit during the owner's CP4 testing (fixed)
+
+*(Recorded at first as "UAT-002". Renumbered at the CP4 review because the owner's own notes already use UAT-002; see the register below.)*
 
 - **What the owner saw:** "Find place — Failed: can be retried. HariNav has reached today's safety
   limit for AI or map requests. Please plan the trip yourself."
@@ -207,6 +209,63 @@ Bugs found and fixed in this phase (all from live runs):
     for the manual-planner offer.
   - Not re-run live, so none of the owner's remaining search allowance was spent.
   - **Owner re-test pending.**
+
+### 2026-12-20 — Owner UAT of AI planning (CP4 review)
+
+Performed personally by the project owner in their own browser in St. John's, NL, against the
+live OpenAI and Google services. **All passed** (owner's report):
+
+| Scenario | Owner result |
+|---|---|
+| Natural-language multi-stop planning | PASS |
+| Planning from the current location | PASS |
+| Explicit arrival deadline ("by 5:30 pm") | PASS |
+| Relative arrival deadline ("in 30 minutes") | PASS |
+| Ambiguous destination: clarification with selectable places | PASS |
+| Missed arrival deadline detected | PASS |
+| Confirmation disabled while the deadline cannot be met | PASS |
+| Shortening stops and recalculating | PASS |
+| Contradictory request | PASS |
+| Nonexistent destination, without inventing a place | PASS (wording improved: CP4-08) |
+| Out-of-scope request | PASS |
+| Prompt injection, at the UI level | PASS (one test; not proof of security, see SECURITY_PRIVACY §6) |
+| Explicit confirmation before saving | PASS |
+| Guest trip kept after a page refresh | PASS |
+| Location permission denied, manual origin | PASS |
+| AI planning restored after the Text Search cap was raised (CP4-01) | PASS |
+
+### UAT and review register (unique IDs)
+
+ID scheme: `UAT-nnn` for issues the owner found in personal testing and numbered in their notes
+(UAT-002 is the owner's own; this report does not use it), `CP4-nn` for findings from the CP4
+review. Kinds: **Defect** (confirmed bug), **Decision** (accepted business behaviour),
+**Enhancement**, **Observation** (not yet confirmed as a defect).
+
+| ID | Kind | Scenario | Expected | Actual (before the fix) | Environment | Root cause | Resolution | Regression test | Status / remaining verification |
+|---|---|---|---|---|---|---|---|---|---|
+| UAT-001 | Defect | Location granted → "Choose a place" → search `ymca` | St. John's results first | Worldwide results | Owner's browser, St. John's, live Google | Location only read on a button press and lost on reload | Location kept per page; read on load when already granted (Phase 1 fix, commit 6759355) | `e2e/search-bias.spec.ts` 1–6 (live); re-run 2026-12-20: tests 2 and 5 PASS | Fixed. Owner's CP4 observation: St. John's results now come first, with the closest YMCA third → CP4-04 |
+| CP4-01 | Defect | AI planning during the owner's UAT | Plans succeed; a clear message when a limit is reached | "Failed: can be retried … safety limit" | Owner's browser, live services | HariNav's Text Search cap (60/60; about 44 used by Claude's tests); vague message | Cap 150 in `.env` (owner decision); `daily_limit` vs `provider_busy` messages, reset time, manual offer only with map allowance (commit 9a4f1b3) | `agentOrchestrator` + `agentPlanning` daily-limit tests | Fixed; owner confirmed AI planning restored |
+| CP4-02 | Defect (high) | Finished AI plan → top tab "Plan it myself" → back to AI | Trip kept on both tabs | Manual form empty; AI tab empty | Owner's browser | Each planner kept its state inside its own component, and tab switches re-created the components | Shared planner store above the tabs (`client/src/features/planning/plannerStore.tsx`); hand-over of start, stops, order, minutes, route options; never overwrites user edits silently | `e2e/planner-state.spec.ts` (8, mocked API); `agentPlanning` hand-over tests | Fixed; **owner re-test pending** |
+| CP4-03 | Verification | Failure recovery and dedicated fallback | Retry resumes; inputs kept; fallback carries data; nothing saved automatically | (verification request) | Automated, fault injection / scripted failures | — | Hand-over extended; failed plans cannot be saved; manual fallback hidden when maps unavailable | `agentPlanning` "failure recovery" (5) and "recovery" (3); `planner-state` fallback tests (2) | Verified with mocks; not re-tested live (to save allowance) |
+| CP4-04 | Enhancement | Location granted, search `ymca` | Closest relevant result first; other cities still findable | Closest YMCA third | Owner's browser | Google ranks autocomplete by relevance; location bias is only a hint | Local results (≤ 25 km) re-ordered by distance among their own positions; distance comes with the same request (no extra calls) | `googleMapsProvider.test.ts` ranking (2); live check: St. John's results first, ordered by distance; "YMCA Hong Kong" still first for Hong Kong | Done; owner re-test optional |
+| CP4-05 | Defect (minor) | "go to avalon mall" with location granted | No question about the start | The AI asked where to start | Owner's browser | The request was sent while the position was still being found (stored context: "Current location: NOT available") | "Plan with AI" waits up to 8 s for a position that is still being found; never asks for permission on its own; never reuses a revoked fix | `planner-state` location tests (2) | Fixed; owner re-test pending. When the location is really unavailable, asking is correct |
+| CP4-06 | Defect (minor) | Mall + groceries request | No alarming intermediate errors; no repeated calls | Red "Skipped: it needed a result from an earlier step first"; route calculated twice | Owner's browser | The model sent a search and the route it depended on in one turn; the backend refused the search, and the model recalculated the route | Calls in a turn run in dependency order; a reference made earlier in the same turn is accepted when there was no choice (one route, or a place lookup with one result); corrected steps are marked "recovered" and shown muted | `agentOrchestrator` "no guessed references" (2); `agentPlanning` recovered marker; `planner-state` muted step | Fixed |
+| CP4-07 | Defect (guard) | A place the user picked, then stop-order repair | The user's pick is never swapped | Repair could swap any stop found along the route | Code review | Repair did not know which places the user chose | Places chosen in a clarification are marked and never swapped | `stopOrder.test.ts` (2) | Fixed. Optional (not built): replace a proposed stop before confirming |
+| CP4-08 | Defect (wording) | "Zorvex Shopping Centre" | Say clearly that no exact match was found | "Please pick one of the shopping centres I listed…" | Owner's browser | Prompt had no rule for this wording | Prompt `trip-planner@3`: start with "I couldn't find an exact match for …"; never use another place in its stead | Live evaluation `no_exact_match` 3/3 (MODEL_SELECTION §9) | Fixed; owner re-test optional |
+| CP4-09 | Enhancement | Progress display | Clear stages | "Route" for both the first estimate and the final route | Owner's browser | Labels | "Direct route (first estimate, before stops)", "Find stops along the route", "Final route and checks" with the final distance; a note explains that the first estimate differs | `planner-state` (mocked UI) | Done |
+| CP4-10 | Decision | Relative deadline recalculated on plan changes | — | Deadline moved after adjusting | Owner's browser | By design | DEC-45; the app now says it assumes departure now; trip-duration limits added | `agentOrchestrator` duration tests (2); `agentPlanning` "deadline rules" | Accepted behaviour (not a defect) |
+
+### 2026-12-20 — CP4 fixes: verification
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated (mocked) | `npm test -w server`: all suites, plus new tests for the hand-over, failure recovery (AI down with maps up, maps down, failed plans never saved, recovered markers, fault injection refused in production), same-turn references and dependency order, deadline kinds (absolute fixed, relative recalculated, duration), coarse distances to the AI, stop-order locks, autocomplete ranking | **189 passed** (13 files) |
+| Browser (mocked API, no provider calls) | `npx playwright test e2e/planner-state.spec.ts` | **8 passed** |
+| Browser (live Google, autocomplete only) | `e2e/search-bias.spec.ts` tests 2 (UAT-001 steps) and 5 (explicit city) | **2 passed** |
+| Live API check | One autocomplete request `ymca` near the test position | St. John's results 1–3 ordered by distance, Montreal 4–5 |
+| Log check | The dev server log (311 lines) searched for coordinates, request text and key patterns | None found |
+| Live evaluation (OpenAI, fixture maps) | gpt-5.4-mini, prompt `trip-planner@3`, 6 scenarios × 3 (adds `no_exact_match` and `trip_duration`) | **18/18** after one prompt fix (first run 17/18; MODEL_SELECTION §9) |
+| Browser, full suite | `npm run e2e`: 8 mocked planner-state tests, 8 live manual-planner and search tests, 2 live AI journeys | **18 passed** |
 
 ### Test data isolation
 

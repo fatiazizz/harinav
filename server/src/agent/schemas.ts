@@ -34,8 +34,12 @@ const obj = (properties: Record<string, unknown>) => ({
 
 // ---------------------------------------------------------------- time specs
 const TimeSpecJson = obj({
-  kind: { type: 'string', enum: ['relative', 'clock'] },
-  minutes: nullable({ type: 'integer', description: 'For kind=relative: minutes from now.' }),
+  kind: { type: 'string', enum: ['relative', 'clock', 'duration'] },
+  minutes: nullable({
+    type: 'integer',
+    description:
+      'For kind=relative: minutes from now. For kind=duration: the longest the whole trip may take.',
+  }),
   time: nullable({
     type: 'string',
     pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$',
@@ -45,7 +49,7 @@ const TimeSpecJson = obj({
 });
 export const TimeSpecSchema = z
   .strictObject({
-    kind: z.enum(['relative', 'clock']),
+    kind: z.enum(['relative', 'clock', 'duration']),
     minutes: z.number().int().min(0).max(10_080).nullable(),
     time: z
       .string()
@@ -54,8 +58,8 @@ export const TimeSpecSchema = z
     day: z.enum(['today', 'tomorrow']).nullable(),
   })
   .refine(
-    (t) => (t.kind === 'relative' ? t.minutes !== null : t.time !== null && t.day !== null),
-    'relative needs minutes; clock needs time and day',
+    (t) => (t.kind === 'clock' ? t.time !== null && t.day !== null : t.minutes !== null),
+    'relative and duration need minutes; clock needs time and day',
   );
 
 // ---------------------------------------------------------------- tools

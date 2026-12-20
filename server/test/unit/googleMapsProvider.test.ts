@@ -247,3 +247,54 @@ describe('GoogleMapsProvider.placeArea', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('autocomplete ranking (UAT-001 follow-up)', () => {
+  const pred = (id: string, km: number | undefined) => ({
+    placePrediction: {
+      placeId: id,
+      ...(km !== undefined ? { distanceMeters: km * 1000 } : {}),
+      structuredFormat: { mainText: { text: id }, secondaryText: { text: '' } },
+    },
+  });
+
+  it('puts the nearest local result first and leaves far results where Google put them', async () => {
+    const { provider, fetchMock } = setup([
+      json(200, {
+        suggestions: [
+          pred('stjohns-far', 6),
+          pred('stjohns-mid', 3),
+          pred('montreal', 1600),
+          pred('stjohns-near', 1),
+          pred('toronto', 2100),
+        ],
+      }),
+    ]);
+    const r = await provider.autocomplete({ text: 'ymca', bias: { lat: 47.57, lng: -52.73 } });
+    expect(r.map((s) => s.placeId)).toEqual([
+      'stjohns-near',
+      'stjohns-mid',
+      'montreal',
+      'stjohns-far',
+      'toronto',
+    ]);
+    // One request; the distance comes with it (no Place Details per suggestion).
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body.origin).toEqual({ latitude: 47.57, longitude: -52.73 });
+    expect(body.locationBias).toBeDefined();
+  });
+
+  it('keeps Google’s order for a search naming another city, and without a search area', async () => {
+    const far = [pred('montreal-1', 1600), pred('montreal-2', 1590), pred('stjohns', 2)];
+    const { provider } = setup([json(200, { suggestions: far }), json(200, { suggestions: far })]);
+    const a = await provider.autocomplete({
+      text: 'ymca montreal',
+      bias: { lat: 47.57, lng: -52.73 },
+    });
+    expect(a.map((s) => s.placeId)).toEqual(['montreal-1', 'montreal-2', 'stjohns']);
+    const b = await provider.autocomplete({ text: 'ymca' });
+    expect(b.map((s) => s.placeId)).toEqual(['montreal-1', 'montreal-2', 'stjohns']);
+  });
+});

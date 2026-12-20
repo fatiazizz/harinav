@@ -1,75 +1,60 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ApiError,
-  apiGet,
   apiPost,
   type AgentTripPlan,
   type Alternative,
   type Trip,
-  type TripPlan,
   type WorkflowView,
 } from '../../api/client';
 import { formatClock } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
 import { PlanSummary } from '../manual-planner/ManualPlanner';
+import { hasContent, usePlanner, useRefreshWorkflow } from '../planning/plannerStore';
 
-const POLL_MS = 600;
 const MAX_TEXT = 1000;
+/** How long "Plan with AI" waits for a location that is still being found. */
+const LOCATION_WAIT_MS = 8000;
 
 const TOOL_NAMES: Record<string, string> = {
   geocode_place: 'Find place',
-  search_nearby_places: 'Search stops',
+  search_nearby_places: 'Find stops along the route',
   compute_route: 'Route',
   estimate_stop_duration: 'Stop time',
-  save_trip: 'Check plan',
+  save_trip: 'Final route and checks',
   model_reply: 'Assistant reply',
 };
 
 interface Props {
   location: { state: LocationState; request: () => void };
-  onPlan: (plan: TripPlan | null) => void;
   onSaved: (trip: Trip) => void;
-  onManual: (fallback: WorkflowView['fallback']) => void;
 }
 
 /**
  * AI trip planning (Capability A). The user describes the trip in their own
  * words; the backend agent looks places up, routes, and proposes a plan that
- * the user must confirm. Progress is shown step by step.
+ * the user must confirm. Progress is shown step by step. The request, the
+ * answers and the latest proposal live in the shared planner store, so they
+ * survive switching to the manual planner and back.
  */
-export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
-  const [text, setText] = useState('');
-  const [workflow, setWorkflow] = useState<WorkflowView | null>(null);
-  const [answer, setAnswer] = useState('');
+export function AiPlanner({ location, onSaved }: Props) {
+  const { state, dispatch } = usePlanner();
+  const { text, answer, workflow } = state.ai;
+  const refresh = useRefreshWorkflow();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const [waitingForLocation, setWaitingForLocation] = useState(false);
 
   const loc = location.state;
   const gps = loc.status === 'ready' ? loc.position : null;
   const processing = workflow?.status === 'processing';
 
-  // Follow the background run until it stops.
+  // On returning to this tab, re-read the workflow from our database (no AI or
+  // Google calls), so a run that finished meanwhile shows its result.
+  const workflowId = workflow?.id;
   useEffect(() => {
-    if (!workflow || workflow.status !== 'processing') return;
-    pollRef.current = window.setTimeout(async () => {
-      try {
-        const r = await apiGet<{ workflow: WorkflowView }>(`/workflows/${workflow.id}`);
-        setWorkflow(r.workflow);
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : 'Lost contact with the server.');
-        setWorkflow((w) => (w ? { ...w, status: 'failed' } : w));
-      }
-    }, POLL_MS);
-    return () => {
-      if (pollRef.current) window.clearTimeout(pollRef.current);
-    };
-  }, [workflow]);
-
-  // The map shows the proposed plan.
-  useEffect(() => {
-    onPlan(workflow?.status === 'awaiting_confirmation' ? workflow.plan : null);
-  }, [workflow, onPlan]);
+    if (workflowId) void refresh(workflowId).catch(() => undefined);
+  }, [workflowId, refresh]);
 
   async function act<T>(label: string, fn: () => Promise<T>): Promise<T | null> {
     setBusy(label);
@@ -84,21 +69,40 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
     }
   }
 
-  async function refresh(id: string) {
-    const r = await apiGet<{ workflow: WorkflowView }>(`/workflows/${id}`);
-    setWorkflow(r.workflow);
-  }
-
-  const start = () =>
+  const send = () =>
     act('start', async () => {
       const r = await apiPost<{ workflowId: string }>('/trips/plan', {
         text: text.trim(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        location: gps,
+        // Only a position the browser is sharing right now; never a remembered one.
+        location: location.state.status === 'ready' ? location.state.position : null,
       });
-      setAnswer('');
+      dispatch({ type: 'ai/answer', answer: '' });
       await refresh(r.workflowId);
     });
+
+  // If the position is still being found (permission was already granted),
+  // wait for it briefly instead of planning without a start (CP4-05).
+  const sendAfterLocation = useRef(send);
+  sendAfterLocation.current = send;
+  useEffect(() => {
+    if (!waitingForLocation) return;
+    if (loc.status !== 'locating') {
+      setWaitingForLocation(false);
+      void sendAfterLocation.current();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setWaitingForLocation(false);
+      void sendAfterLocation.current();
+    }, LOCATION_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingForLocation, loc.status]);
+
+  function start() {
+    if (loc.status === 'locating') setWaitingForLocation(true);
+    else void send();
+  }
 
   const clarify = (candidateRef: string | null) =>
     act('clarify', async () => {
@@ -107,7 +111,7 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
         candidateRef,
         location: gps,
       });
-      setAnswer('');
+      dispatch({ type: 'ai/answer', answer: '' });
       await refresh(workflow!.id);
     });
 
@@ -120,7 +124,9 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
   const adjust = (body: object) =>
     act('adjust', async () => {
       const r = await apiPost<{ plan: AgentTripPlan }>(`/workflows/${workflow!.id}/adjust`, body);
-      setWorkflow((w) => (w ? { ...w, plan: r.plan } : w));
+      dispatch({ type: 'ai/patchPlan', plan: r.plan });
+      // Keeps the hand-over to the manual planner in step with the adjusted plan.
+      await refresh(workflow!.id);
     });
 
   const confirm = () =>
@@ -130,11 +136,16 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
     });
 
   function reset() {
-    setWorkflow(null);
+    dispatch({ type: 'ai/reset' });
     setError(null);
   }
 
-  const canStart = text.trim().length >= 3 && text.length <= MAX_TEXT && !busy && !processing;
+  const canStart =
+    text.trim().length >= 3 &&
+    text.length <= MAX_TEXT &&
+    !busy &&
+    !processing &&
+    !waitingForLocation;
 
   return (
     <section className="planner ai-planner" aria-labelledby="ai-title">
@@ -150,13 +161,15 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
             rows={4}
             maxLength={MAX_TEXT}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => dispatch({ type: 'ai/text', text: e.target.value })}
             placeholder="e.g. Drive me to Avalon Mall, stop for gas and then coffee on the way. I need to be there by 5:30 pm."
           />
           <p className="field-hint">
             {gps
               ? 'Starting from your current location unless you name another start.'
-              : 'Your location is not available, so say where you are starting from.'}{' '}
+              : loc.status === 'locating'
+                ? 'Finding your location…'
+                : 'Your location is not available, so say where you are starting from.'}{' '}
             Your exact location is used for map searches and is never sent to the AI.
             {loc.status === 'idle' && (
               <>
@@ -168,7 +181,11 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
             )}
           </p>
           <button type="button" className="primary" disabled={!canStart} onClick={start}>
-            {busy === 'start' ? 'Starting…' : 'Plan with AI'}
+            {waitingForLocation
+              ? 'Waiting for your location…'
+              : busy === 'start'
+                ? 'Starting…'
+                : 'Plan with AI'}
           </button>
         </>
       )}
@@ -217,7 +234,7 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
                 maxLength={300}
                 value={answer}
                 placeholder="Or type your answer"
-                onChange={(e) => setAnswer(e.target.value)}
+                onChange={(e) => dispatch({ type: 'ai/answer', answer: e.target.value })}
               />
               <button
                 type="button"
@@ -276,10 +293,32 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
               <button
                 type="button"
                 className="secondary"
-                onClick={() => onManual(workflow.fallback)}
+                data-testid="manual-fallback"
+                onClick={() =>
+                  dispatch({
+                    type: 'transfer',
+                    workflowId: workflow.id,
+                    prefill: hasContent(workflow.fallback)
+                      ? workflow.fallback
+                      : {
+                          origin: null,
+                          destination: null,
+                          stops: [],
+                          avoidTolls: null,
+                          avoidHighways: null,
+                        },
+                  })
+                }
               >
                 Plan it myself
               </button>
+            )}
+          {(workflow.status === 'failed' || workflow.status === 'awaiting_clarification') &&
+            !workflow.manualAvailable && (
+              <p className="muted small">
+                Manual planning is not available right now either, because the map service limit for
+                today has been reached or the service is unavailable.
+              </p>
             )}
           <button type="button" className="link" onClick={reset}>
             Start over
@@ -290,22 +329,45 @@ export function AiPlanner({ location, onPlan, onSaved, onManual }: Props) {
   );
 }
 
+/** A failed step the planner worked around is shown muted, not as an error. */
+function stepClass(s: WorkflowView['steps'][number], w: WorkflowView) {
+  if (s.status !== 'failed') return s.status;
+  return s.recovered && w.status !== 'failed' ? 'recovered' : 'failed';
+}
+
 function Steps({ workflow }: { workflow: WorkflowView }) {
   if (workflow.steps.length === 0) return null;
+  const hasEstimate = workflow.steps.some(
+    (s) => s.tool === 'compute_route' && s.status === 'completed',
+  );
   return (
-    <ol className="steps" aria-label="Planning steps">
-      {workflow.steps.map((s) => (
-        <li key={s.n} className={`step step--${s.status}`}>
-          <span className="step__icon" aria-hidden="true">
-            {s.status === 'completed' ? '✓' : s.status === 'failed' ? '✕' : '…'}
-          </span>
-          <span>
-            <strong>{TOOL_NAMES[s.tool] ?? 'Step'}</strong> {s.summary}
-            {s.reused && <span className="muted small"> (reused)</span>}
-          </span>
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol className="steps" aria-label="Planning steps">
+        {workflow.steps.map((s) => (
+          <li key={s.n} className={`step step--${stepClass(s, workflow)}`}>
+            <span className="step__icon" aria-hidden="true">
+              {s.status === 'completed'
+                ? '✓'
+                : s.status === 'failed'
+                  ? s.recovered
+                    ? '↻'
+                    : '✕'
+                  : '…'}
+            </span>
+            <span>
+              <strong>{TOOL_NAMES[s.tool] ?? 'Step'}</strong> {s.summary}
+              {s.reused && <span className="muted small"> (reused)</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {hasEstimate && workflow.status === 'awaiting_confirmation' && (
+        <p className="muted small">
+          The first route is a direct estimate made before choosing stops. The final route includes
+          every stop, so its distance and time can be different.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -336,9 +398,16 @@ function AgentDetails({
   busy: boolean;
   onAdjust: (body: object) => void;
 }) {
-  const { feasibility: f, assumptions, appliedPreferences, notes } = plan.agent;
+  const { feasibility: f, assumptions, appliedPreferences, notes, deadline } = plan.agent;
   return (
     <div className="agent-details">
+      {deadline && deadline.kind !== 'clock' && (
+        <p className="muted small" data-testid="deadline-basis">
+          {deadline.kind === 'relative'
+            ? `You asked to arrive within ${deadline.minutes} min. This assumes you leave now, so the arrival time is worked out again whenever the plan is recalculated before you set off.`
+            : `You asked for a trip of at most ${deadline.minutes} min, counted from when you leave (driving plus stops).`}
+        </p>
+      )}
       {f.status === 'feasible' && (
         <p className="ok">
           Arrives before {formatClock(f.deadline)} with {f.spareMinutes} min to spare.

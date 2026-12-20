@@ -20,7 +20,10 @@ const BIAS_RADIUS_M = 50_000;
 
 // Field masks: Google bills by the fields requested, so ask only for what is used.
 const AUTOCOMPLETE_MASK =
-  'suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat';
+  'suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat,' +
+  'suggestions.placePrediction.distanceMeters';
+/** Suggestions closer than this to the search area count as "local" for re-ranking. */
+const LOCAL_RADIUS_M = 25_000;
 const SEARCH_MASK =
   'places.id,places.displayName,places.formattedAddress,places.location,places.types';
 const ROUTE_MASK = [
@@ -45,6 +48,7 @@ const AutocompleteResponse = z.object({
         placePrediction: z
           .object({
             placeId: z.string(),
+            distanceMeters: z.number().optional(),
             structuredFormat: z
               .object({
                 mainText: z.object({ text: z.string() }).optional(),
@@ -128,7 +132,13 @@ export class GoogleMapsProvider implements MapsProvider {
     const body = {
       input: input.text,
       ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
-      ...(input.bias ? { locationBias: circle(input.bias) } : {}),
+      // origin only adds each suggestion's distance to the response (same request, same price).
+      ...(input.bias
+        ? {
+            locationBias: circle(input.bias),
+            origin: { latitude: input.bias.lat, longitude: input.bias.lng },
+          }
+        : {}),
     };
     const json = await this.request(
       'places_autocomplete',
@@ -138,14 +148,14 @@ export class GoogleMapsProvider implements MapsProvider {
       opts,
     );
     const parsed = this.parse(AutocompleteResponse, json);
-    return (parsed.suggestions ?? [])
+    const predictions = (parsed.suggestions ?? [])
       .flatMap((s) => (s.placePrediction ? [s.placePrediction] : []))
-      .slice(0, 5)
-      .map((p) => ({
-        placeId: p.placeId,
-        mainText: p.structuredFormat?.mainText?.text ?? '',
-        secondaryText: p.structuredFormat?.secondaryText?.text ?? '',
-      }));
+      .slice(0, 5);
+    return rerankLocal(predictions).map((p) => ({
+      placeId: p.placeId,
+      mainText: p.structuredFormat?.mainText?.text ?? '',
+      secondaryText: p.structuredFormat?.secondaryText?.text ?? '',
+    }));
   }
 
   async searchText(
@@ -346,4 +356,24 @@ export class GoogleMapsProvider implements MapsProvider {
       throw new ProviderError('google_maps', 'unavailable', 'UNEXPECTED_RESPONSE');
     return parsed.data;
   }
+}
+
+/**
+ * Nearest local result first, without overriding the user's intent (UAT-001 follow-up).
+ *
+ * Google orders suggestions by relevance, and a location bias is only a hint, so for a
+ * generic search ("ymca") the closest branch can come third. Suggestions within
+ * LOCAL_RADIUS_M of the search area are re-ordered by distance among the positions they
+ * already hold; every other suggestion keeps its place. A search naming another city
+ * ("ymca montreal") therefore keeps Google's order, and nothing is removed.
+ */
+export function rerankLocal<T extends { distanceMeters?: number | undefined }>(items: T[]): T[] {
+  const slots = items
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => p.distanceMeters !== undefined && p.distanceMeters <= LOCAL_RADIUS_M);
+  if (slots.length < 2) return items;
+  const nearestFirst = [...slots].sort((a, b) => a.p.distanceMeters! - b.p.distanceMeters!);
+  const out = [...items];
+  slots.forEach(({ i }, k) => (out[i] = nearestFirst[k]!.p));
+  return out;
 }

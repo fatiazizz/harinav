@@ -12,7 +12,7 @@ const optionalSecret = z
   .transform((v) => (v === '' ? undefined : v))
   .optional();
 
-const EnvSchema = z
+export const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3001),
