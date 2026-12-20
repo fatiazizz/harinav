@@ -7,6 +7,7 @@ import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
 import { wallClockAt } from '../../domain/timeZone.js';
 import { getMapsProvider, mapsAllowanceLeft } from '../../integrations/maps/index.js';
 import { formatClock } from '../../domain/deadline.js';
+import { preferencesForPlanning } from '../preferences/preferenceRepository.js';
 import { ProviderError, toAppError } from '../../integrations/maps/providerErrors.js';
 import type { LatLng } from '../../integrations/maps/types.js';
 import { logger } from '../../lib/logger.js';
@@ -47,9 +48,14 @@ export async function settled(id: string): Promise<void> {
   await running.get(id);
 }
 
-/** Saved preferences relevant to this planning request (Capability D, CP6). None yet. */
-async function loadSavedPreferences(_session: CurrentSession): Promise<AppliedPreference[]> {
-  return [];
+/**
+ * Saved preferences for this planning request (Capability D): only for a
+ * signed-in user with the memory switch ON, and only active ones (FR-26,
+ * DEC-34). Guests never have any (DEC-36). Relevance is decided later by the
+ * deterministic resolver.
+ */
+function loadSavedPreferences(session: CurrentSession): Promise<AppliedPreference[]> {
+  return preferencesForPlanning(session.userId);
 }
 
 /** Fails early, before anything is stored, if the AI or maps are not configured. */

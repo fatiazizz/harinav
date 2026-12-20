@@ -8,7 +8,7 @@ import {
 import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
-import { escapeText } from './prompts/tripPlanner.v3.js';
+import { escapeText } from './prompts/tripPlanner.v4.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
 

@@ -25,7 +25,8 @@ export const DEFAULT_STOP_MINUTES: Record<StopCategory, number> = {
   other: 15,
 };
 
-export type DurationSource = 'user' | 'estimated';
+/** 'preference': the user's saved preferred stop time (Capability D). */
+export type DurationSource = 'user' | 'estimated' | 'preference';
 
 /** The user's own number always wins; otherwise the rules table (labelled an estimate). */
 export function estimateStopDuration(

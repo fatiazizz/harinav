@@ -4,7 +4,7 @@ import { BudgetExhausted, PlanningBudget } from './budget.js';
 import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
 import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
 import { estimateCostUsd } from './pricing.js';
-import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v3.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v4.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,
@@ -170,6 +170,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           originAvailable: input.currentLocation !== null,
           localTime: localTimeString(now(), input.timeZone),
           clarifications: [],
+          savedFuelType: savedFuelType(input.savedPreferences),
         }),
       },
     ];
@@ -187,6 +188,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         originAvailable: input.currentLocation !== null,
         localTime: localTimeString(now(), input.timeZone),
         clarifications: [{ question: input.mode.question, answer: input.mode.answer }],
+        savedFuelType: savedFuelType(input.savedPreferences),
       }),
     });
   }
@@ -486,6 +488,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   };
 
   let autoContinued = false;
+  let genericRedirected = false;
   let autoNote: string | null = null;
   /** The one candidate a question is about, if it was the only result for the user's words. */
   const singleMatch = (refs: string[]) => {
@@ -494,6 +497,30 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (!p || p.via !== 'geocode' || !p.query) return null;
     const sameQuery = state.places.filter((x) => x.via === 'geocode' && x.query === p.query);
     return sameQuery.length === 1 ? p : null;
+  };
+
+  // The one geocoded place, for a query with exactly one result, whose name contains the
+  // user's words (ignoring case and punctuation). Null when there is any doubt.
+  let matchRedirected = false;
+  const containingMatch = () => {
+    const norm = (x: string) =>
+      x
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+    const found = state.places.filter((x) => x.via === 'geocode' && x.query);
+    const queries = [...new Set(found.map((x) => x.query!))];
+    for (const q of queries) {
+      const hits = found.filter((x) => x.query === q);
+      const words = norm(q);
+      if (
+        hits.length === 1 &&
+        words.length >= 3 &&
+        ` ${norm(hits[0]!.name)} `.includes(` ${words} `)
+      )
+        return hits[0]!;
+    }
+    return null;
   };
 
   // ---------------------------------------------------------------- loop
@@ -577,6 +604,23 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         continue;
       }
       if (final.data.kind === 'cannot_plan') {
+        // A false "no exact match": the only place found for the user's words has those
+        // words in its name (e.g. "Signal Hill" → "Signal Hill National Historic Site").
+        const aboutMatch = /exact match|no match|couldn.?t find|could not find|not found/i.test(
+          final.data.message,
+        );
+        const named = aboutMatch ? containingMatch() : null;
+        if (named && !matchRedirected && turn < MAX_TURNS) {
+          matchRedirected = true;
+          const s = step('model_reply');
+          s.status = 'completed';
+          s.summary = `“${(named.query ?? '').slice(0, 60)}” was found: continuing (corrected automatically)`;
+          transcript.messages.push({
+            role: 'user',
+            content: `${BACKEND_PREFIX} ${named.ref} is the only place found for the user's words and its name contains them, so it is an exact match. Use it and continue planning.`,
+          });
+          continue;
+        }
         return await finish(fail('cannot_plan', false, final.data.message));
       }
       // A single verified match is not ambiguous (FR-07): if the model only asks the
@@ -591,6 +635,23 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         transcript.messages.push({
           role: 'user',
           content: `${BACKEND_PREFIX} ${single.ref} is the only place that matched the user's words, so it is not ambiguous. Use it without asking and continue planning.`,
+        });
+        continue;
+      }
+      // Generic stops are never ambiguous (prompt rule 6): if every candidate came from an
+      // along-route search, tell the model once to take the first result and carry on.
+      const refs = final.data.candidate_refs;
+      const allGeneric =
+        refs.length > 0 &&
+        refs.every((ref) => state.places.find((x) => x.ref === ref)?.via === 'search');
+      if (allGeneric && !genericRedirected && turn < MAX_TURNS) {
+        genericRedirected = true;
+        const s = step('model_reply');
+        s.status = 'completed';
+        s.summary = 'Took the first stop found instead of asking (corrected automatically)';
+        transcript.messages.push({
+          role: 'user',
+          content: `${BACKEND_PREFIX} Generic stops are never ambiguous. Do not ask the user which one: use the first candidate each search returned and continue planning.`,
         });
         continue;
       }
@@ -613,3 +674,9 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
 }
 
 export { PROMPT_VERSION };
+
+/** The saved fuel type for the model's context: an enum value only (Capability D). */
+function savedFuelType(saved: AppliedPreference[] | undefined) {
+  const v = saved?.find((p) => p.key === 'preferred_fuel_type')?.value;
+  return v === 'regular' || v === 'premium' || v === 'diesel' || v === 'electric' ? v : null;
+}

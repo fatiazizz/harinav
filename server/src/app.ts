@@ -13,6 +13,7 @@ import {
 import { loadSession } from './middleware/session.js';
 import { authRouter } from './modules/auth/authRoutes.js';
 import { planningRouter } from './modules/planning/planningRoutes.js';
+import { preferenceRouter } from './modules/preferences/preferenceRoutes.js';
 import { systemRouter } from './modules/system/systemRoutes.js';
 import { tripRouter } from './modules/trips/tripRoutes.js';
 import { workflowRouter } from './modules/workflows/workflowRoutes.js';
@@ -48,6 +49,7 @@ export function createApp(options: AppOptions = {}) {
   app.use('/api', requireSameOrigin);
   app.use('/api', systemRouter);
   app.use('/api', authRouter({ login: limits.login, register: limits.register }));
+  app.use('/api', preferenceRouter);
   app.use('/api', planningRouter(limits));
   app.use('/api', workflowRouter(limits));
   app.use('/api', tripRouter);

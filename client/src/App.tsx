@@ -11,6 +11,7 @@ import {
 } from './api/client';
 import { AuthForm } from './features/account/AuthForm';
 import { GuestTripsDialog } from './features/account/GuestTripsDialog';
+import { PreferencesPanel } from './features/account/PreferencesPanel';
 import { PrivacyPanel } from './features/account/PrivacyPanel';
 import { AiPlanner } from './features/ai-planner/AiPlanner';
 import { useCurrentLocation } from './features/location/useCurrentLocation';
@@ -193,13 +194,16 @@ function AppShell() {
             <AuthForm onDone={() => void identityChanged()} onCancel={() => setPanel(null)} />
           )}
           {panel === 'account' && session?.privacy && (
-            <PrivacyPanel
-              privacy={session.privacy}
-              onChanged={() => {
-                void refreshSession();
-                refreshTrips();
-              }}
-            />
+            <>
+              <PrivacyPanel
+                privacy={session.privacy}
+                onChanged={() => {
+                  void refreshSession();
+                  refreshTrips();
+                }}
+              />
+              <PreferencesPanel enabled={session.privacy.savePreferences} />
+            </>
           )}
           {trip ? (
             <section className="saved">

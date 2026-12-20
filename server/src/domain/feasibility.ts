@@ -9,7 +9,7 @@ export const MIN_STOP_MINUTES = 5;
 export interface FeasibilityStop {
   label: string;
   minutes: number;
-  source: 'user' | 'estimated';
+  source: 'user' | 'estimated' | 'preference';
 }
 
 export type Alternative =

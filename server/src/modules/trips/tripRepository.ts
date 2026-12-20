@@ -147,8 +147,8 @@ export async function confirmTrip(
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO trips (user_id, session_id, ephemeral_session_id, source_workflow_id,
                           retain_in_history, origin_label, destination_label, constraints,
-                          planned_stop_minutes, route_data)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+                          applied_preferences, planned_stop_minutes, route_data)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
       [
         owner.user_id,
         owner.session_id,
@@ -158,6 +158,10 @@ export async function confirmTrip(
         origin.label,
         destination.label,
         JSON.stringify(plan.options),
+        // Which preferences shaped this trip (FR-28); only the allowlisted keys and values.
+        JSON.stringify(
+          (plan as { agent?: { appliedPreferences?: unknown[] } }).agent?.appliedPreferences ?? [],
+        ),
         plan.totals.stopMinutes,
         JSON.stringify(plan),
       ],

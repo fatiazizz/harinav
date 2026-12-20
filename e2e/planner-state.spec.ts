@@ -360,3 +360,26 @@ test.describe('location sent with an AI request (CP4-05, mocked API)', () => {
     });
   });
 });
+
+test('the AI plan says which saved preferences it used, in plain words (FR-28, mocked API)', async ({
+  page,
+}) => {
+  await mockApi(page, () =>
+    view({
+      plan: {
+        ...proposal,
+        agent: {
+          ...proposal.agent,
+          appliedPreferences: [
+            { key: 'avoid_tolls', value: false, source: 'request', overrides: true },
+            { key: 'avoid_highways', value: true, source: 'saved' },
+          ],
+        },
+      },
+    }),
+  );
+  await planWithAi(page);
+  await expect(page.getByText(/^Preferences used:/)).toHaveText(
+    'Preferences used: Tolls allowed (your request, instead of your saved setting, for this trip only); Avoiding highways (saved preference)',
+  );
+});

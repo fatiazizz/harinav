@@ -462,7 +462,7 @@ export function PlanSummary({ plan }: { plan: TripPlan }) {
               <span className="muted">
                 {formatKm(leg.distanceMeters)} · {formatDuration(leg.durationSeconds)}
                 {to.kind === 'stop' &&
-                  ` · then ${to.durationMinutes} min stop (${to.durationSource === 'user' ? 'your time' : 'estimated'})`}
+                  ` · then ${to.durationMinutes} min stop (${to.durationSource === 'user' ? 'your time' : to.durationSource === 'preference' ? 'your saved preference' : 'estimated'})`}
               </span>
             </li>
           );

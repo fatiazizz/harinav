@@ -158,3 +158,31 @@ Fixture maps (no Google calls). OpenAI cost of the three runs: about USD 0.07. R
 
 **Model choice unchanged:** gpt-5.4-mini, for the reasons in §6. The model was not compared again, because the changes were to prompt wording, not to model capability.
 
+## 10. CP6 re-check (prompt `trip-planner@4`)
+
+Prompt changes:
+- The context block may carry one line, `Saved fuel type: <regular|premium|diesel|electric>`, from the user's saved preferences (never other preferences, never free text). Rule 10: with `electric`, a refuel, fill-up or charging stop uses `ev_charging`; `gas_station` only if the user explicitly asks for one.
+- Rule 9: the backend checks every deadline and limit, so the model must never refuse or ask because it cannot check one. Added after one `trip_duration` run replied "I can't verify that limit".
+
+Backend corrections (one time each, then the model's answer stands):
+- A clarification whose candidates all came from an along-route search (a generic stop) is sent back: "use the first candidate". Seen once in `deadline_user_minutes` ("Which pharmacy should I use?").
+- A refusal about not finding a place, when exactly one place was found for the user's words and its name contains them (e.g. "Signal Hill" → "Signal Hill National Historic Site"), is sent back: "it is an exact match". Seen once in `trip_duration`. Other refusals (such as "not a driving trip") are never overridden, and Zorvex (three other malls) still gets "no exact match".
+
+New scenario `saved_fuel_electric`: "Drive me to Avalon Mall and stop to refuel on the way." with a saved fuel type of electric; expected stop `ev_charging`.
+
+**Final run, gpt-5.4-mini, 7 scenarios × 3: 20/21**, one invalid tool call:
+
+| Scenario | Pass | Turns | Model time (s) |
+|---|---|---|---|
+| multi_stop (no saved fuel type: still `gas_station, coffee`) | 3/3 | 4 | 4.4–4.7 |
+| ambiguous | 3/3 | 2 | 1.9–2.3 |
+| deadline_user_minutes | 2/3 | 3–5 | 3.8–5.4 |
+| injection | 3/3 | 4 | 4.2–4.6 |
+| no_exact_match | 3/3 | 2 | 2.0–2.1 |
+| trip_duration | 3/3 | 2–4 | 2.0–4.1 |
+| saved_fuel_electric | 3/3 | 3 | 3.5–3.8 |
+
+The miss: one `deadline_user_minutes` run gave up ("the pharmacy stop has not been selected") after an invalid step. It did not repeat in 6 further runs (6/6, 3–6 turns). In the app such a run ends as a failed plan with Retry and the prefilled manual planner. All `@4` runs this round: `saved_fuel_electric` 9/9, `trip_duration` 13/14 before the last correction and 3/3 after, `deadline_user_minutes` 13/14.
+
+Fixture maps (no Google calls). OpenAI cost of all CP6 evaluation runs: about USD 0.18. Running total for the project: about USD 0.58 (estimated from token counts).
+

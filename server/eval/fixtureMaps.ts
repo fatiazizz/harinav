@@ -69,6 +69,14 @@ const CATALOGUE: { match: RegExp; places: PlaceCandidate[] }[] = [
     ],
   },
   {
+    match: /ev charging/i,
+    places: [
+      P('ev1', 'FLO Charging Station', 'Kenmount Rd, St. John’s, NL', 47.5592, -52.7455, [
+        'electric_vehicle_charging_station',
+      ]),
+    ],
+  },
+  {
     match: /coffee/i,
     places: [
       P('coffee1', 'Tim Hortons', 'Kenmount Rd, St. John’s, NL', 47.5598, -52.7488, ['cafe']),

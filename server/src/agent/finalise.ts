@@ -1,10 +1,11 @@
 import { resolveTime, type TimeSpec } from '../domain/deadline.js';
 import { checkFeasibility, type Feasibility } from '../domain/feasibility.js';
-import { estimateStopDuration, type StopCategory } from '../domain/stopDurations.js';
+import type { StopCategory } from '../domain/stopDurations.js';
 import { computeTotals } from '../domain/tripTotals.js';
 import type { LatLng, MapsProvider, RouteResult } from '../integrations/maps/types.js';
 import type { PlanPoint, TripPlan } from '../modules/planning/planTypes.js';
 import type { SaveTripArgs } from './schemas.js';
+import { resolvePreferences } from './preferenceResolver.js';
 import { repairStopOrder } from './stopOrder.js';
 import { findPlace, ToolUsageError, type AgentState } from './tools.js';
 
@@ -77,33 +78,6 @@ export interface FinaliseInput {
   savedPreferences?: AppliedPreference[];
 }
 
-/** Resolves the route preferences: this request first, then saved preferences (FR-27). */
-function resolveRoutePrefs(proposal: SaveTripArgs, saved: AppliedPreference[]) {
-  const applied: AppliedPreference[] = [];
-  const pick = (key: 'avoid_tolls' | 'avoid_highways', requested: boolean | null): boolean => {
-    const stored = saved.find((p) => p.key === key);
-    if (requested !== null) {
-      applied.push({
-        key,
-        value: requested,
-        source: 'request',
-        ...(stored && stored.value !== requested ? { overrides: stored.value } : {}),
-      });
-      return requested;
-    }
-    if (stored) {
-      applied.push(stored);
-      return stored.value as boolean;
-    }
-    return false;
-  };
-  return {
-    avoidTolls: pick('avoid_tolls', proposal.avoid_tolls),
-    avoidHighways: pick('avoid_highways', proposal.avoid_highways),
-    applied,
-  };
-}
-
 /**
  * Turns the model's proposal into a plan the backend can stand behind:
  * every place must be a ref returned by a tool; the route is recomputed in the
@@ -170,7 +144,8 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
     deadlineAt = r.at;
   }
 
-  const prefs = resolveRoutePrefs(proposal, input.savedPreferences ?? []);
+  const prefs = resolvePreferences(proposal, input.savedPreferences ?? []);
+  notes.push(...prefs.notes);
 
   const route: RouteResult = await input.maps.computeRoute(
     {
@@ -193,7 +168,7 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
   if (destinationLabel === 'Destination')
     notes.push('The destination label was replaced with a neutral one.');
 
-  const durations = stops.map((s) => estimateStopDuration(s.category, s.user_minutes ?? undefined));
+  const durations = prefs.durations;
   const points: PlanPoint[] = [
     {
       kind: 'origin',

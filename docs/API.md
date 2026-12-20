@@ -448,6 +448,27 @@ already kept stay until the user deletes them, and `keptTrips` says how many the
 can explain this and offer "Delete all my trips" (DEC-33). The setting applies to trips confirmed
 from then on.
 
+### Saved preferences (Capability D, FR-25 to FR-29, CP6)
+
+Signed-in users only (`401 not_signed_in` for guests: guests never have stored preferences, DEC-36).
+Only four keys exist: `avoid_tolls` (boolean), `avoid_highways` (boolean),
+`preferred_stop_duration_minutes` (integer 5–120), `preferred_fuel_type`
+(`regular` | `premium` | `diesel` | `electric`). Any other key is `404 unknown_preference`; a wrong
+value or an extra field is `400`.
+
+- `GET /api/account/preferences` → `{ enabled, preferences: [{ key, value, isActive, updatedAt }] }`.
+  `enabled` is the "Remember my route preferences" switch.
+- `PUT /api/account/preferences/:key` `{ value }` → `{ preference }`: create or change (and turn on).
+  `409 preferences_off` while the switch is off (DEC-34).
+- `PATCH /api/account/preferences/:key` `{ isActive }` → `{ preference }`: turn one off or on
+  without losing its value. `404` if it is not saved.
+- `DELETE /api/account/preferences/:key` → `204` (hard delete; allowed even with the switch off).
+
+Planning never saves a preference: "no tolls" in a request applies to that plan only. Saved
+preferences are used by AI planning only while the switch is ON and the preference is on; the plan's
+`agent.appliedPreferences` lists what was used (`source: "saved"` or `"request"`, with `overrides`
+when the request replaced a saved value), and the confirmed trip keeps that list.
+
 ### Guest trips after sign-in (FR-03, DEC-18)
 
 - `GET /api/account/guest-trips` → `{ trips: [{ id, status, originLabel, destinationLabel,

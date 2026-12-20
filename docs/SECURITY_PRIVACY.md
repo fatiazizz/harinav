@@ -162,8 +162,9 @@ evidence for each:
 - **Built:** delete one trip, or all of the caller's trips, in one explicit action (hard delete,
   DEC-39). Turning history off keeps existing trips, says how many, and offers "Delete all my trips"
   (DEC-33). Guest trips found after sign-in can be moved (selected ones only) or deleted.
-- **CP6:** delete or disable a preference; turning memory off explains what happens to saved
-  preferences.
+- **CP6 (built):** delete (hard delete) or turn off any saved preference, always allowed, even with
+  memory off. Turning memory off stops their use at once and the Preferences screen says they are
+  kept until deleted.
 - **Not built:** deleting the account itself. Documented as a limitation.
 
 ## 8. Accounts and sessions (CP5)
@@ -181,6 +182,22 @@ evidence for each:
 - Privacy switches start OFF and are asked at registration (DEC-32). Signing in or out clears the
   page's unfinished planning drafts (they are only in memory), so one person's draft is never shown
   to the next.
+
+## 8a. Preference memory (Capability D, CP6)
+
+- **Opt-in:** saving needs the "Remember my route preferences" switch, which starts OFF (DEC-32,
+  DEC-34). Each preference is saved by its own explicit "Save" action; the AI and the planning flow
+  never write preferences (FR-25).
+- **Data minimisation:** only four allowlisted keys with typed values, enforced by Zod and by a
+  database CHECK. No free text, no addresses, no places, no coordinates, no conversations are stored
+  as preferences. A request such as "no tolls" is never remembered.
+- **Guests:** no stored preferences (`401`); guest-to-account migration never moves preferences.
+- **What the model sees:** only the saved fuel type as an enum value in the context block (outside
+  the untrusted user block). Route options and stop times are merged by backend code, not the model.
+- **Isolation:** every query is scoped to the signed-in user; tests show that one user cannot read,
+  change or delete another's preferences.
+- **Retention:** kept until the user deletes them or the account goes (cascade). Not removed by the
+  clean-up job.
 
 ## 9. Retention clean-up job (NFR-02, CP5)
 

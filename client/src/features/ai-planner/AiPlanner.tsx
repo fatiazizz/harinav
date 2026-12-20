@@ -371,12 +371,21 @@ function Steps({ workflow }: { workflow: WorkflowView }) {
   );
 }
 
-const PREF_NAMES: Record<string, string> = {
-  avoid_tolls: 'Avoid tolls',
-  avoid_highways: 'Avoid highways',
-  preferred_stop_duration_minutes: 'Preferred stop time',
-  preferred_fuel_type: 'Fuel type',
-};
+/** Plain words for an applied preference, e.g. "Avoiding tolls", "Stops of 20 min". */
+function describePreference(key: string, value: unknown): string {
+  switch (key) {
+    case 'avoid_tolls':
+      return value ? 'Avoiding tolls' : 'Tolls allowed';
+    case 'avoid_highways':
+      return value ? 'Avoiding highways' : 'Highways allowed';
+    case 'preferred_stop_duration_minutes':
+      return `Stops of ${String(value)} min where you gave no time`;
+    case 'preferred_fuel_type':
+      return `Fuel type: ${String(value)}`;
+    default:
+      return key;
+  }
+}
 
 function describeAlternative(a: Alternative): string {
   switch (a.kind) {
@@ -451,11 +460,11 @@ function AgentDetails({
       )}
       {appliedPreferences.length > 0 && (
         <p className="small">
-          Route options:{' '}
+          Preferences used:{' '}
           {appliedPreferences
             .map(
               (p) =>
-                `${PREF_NAMES[p.key] ?? p.key}: ${String(p.value)} (${p.source === 'request' ? 'from your request' : 'saved preference'}${p.overrides !== undefined ? ', replacing your saved setting for this trip' : ''})`,
+                `${describePreference(p.key, p.value)} (${p.source === 'request' ? 'your request' : 'saved preference'}${p.overrides !== undefined ? ', instead of your saved setting, for this trip only' : ''})`,
             )
             .join('; ')}
         </p>

@@ -280,6 +280,20 @@ review. Kinds: **Defect** (confirmed bug), **Decision** (accepted business behav
 Browser test accounts are created in the development database with unique `@example.test`
 addresses; they never mix with the owner's accounts and can be identified by that domain.
 
+### 2026-12-20 — Phase 5 (CP6): preference memory (Capability D)
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated, unit | `test/unit/preferenceResolver.test.ts` (9): defaults, saved route options, request overrides with `overrides`, saved stop time only for stops without the user's minutes, fuel type only with a fuel stop, mismatch notes, the four-key allowlist and value ranges. `agentOrchestrator.test.ts` (+8): generic-stop clarification sent back once, false "no exact match" sent back once (never for other refusals or Zorvex-like results), saved fuel type in the context only as an enum value and outside the user block | Passed |
+| Automated, integration (real PostgreSQL, scripted model, fixture maps) | `test/integration/preferences.test.ts` (12): guests 401; a guest's "no tolls" applies to that plan and stores nothing; switch OFF → `409`, nothing stored; planning never saves a preference; unknown keys, wrong values and extra fields refused; save / change / turn off / delete, `404` after delete; memory OFF keeps values unused, delete still allowed; user B cannot see or delete user A's preferences; a saved avoid-tolls reaches the Google route request and is stored in `trips.applied_preferences`; the request wins for one trip and the saved value is unchanged; turned-off or deleted preferences are not applied; fuel type not applied without a fuel stop | Passed |
+| Automated, whole suite | `npm test` | **241 passed** (16 files) |
+| Browser (no provider calls) | `e2e/preferences.spec.ts` (3): memory OFF disables saving and says why, then enabling it; save, change, turn off, turn on, refused out-of-range value, delete, value kept after reload; guests see no panel. Plus `accounts` (3) and `planner-state` (9, incl. a new mocked check that the AI plan names the preferences it used in plain words, FR-28) | **15 passed** |
+| Browser (live OpenAI + Google) | `ai-plan` (2 live AI journeys on prompt `@4`), `guest-manual-plan` (2), `search-bias` (6) | **10 passed** |
+| Live evaluation (OpenAI, fixture maps) | gpt-5.4-mini, prompt `@4`, 7 scenarios × 3 incl. `saved_fuel_electric` | **20/21** (MODEL_SELECTION §10) |
+| Log scan | 2,056 dev-server log lines after all runs | 0 coordinates, 0 user text, 0 keys, 0 emails, 0 preference values |
+| Not run | Owner's personal UAT of preferences | Owner's step (CP7 review) |
+| Test issue fixed | The first preferences browser spec registered one account per test and hit the register limit (10 per address per hour, working as designed); it now registers one account and signs in per test | — |
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

@@ -954,3 +954,131 @@ describe('agent orchestrator: daily limits are told apart from temporary failure
     }
   });
 });
+
+describe('agent orchestrator: generic stops are never ambiguous (prompt rule 6)', () => {
+  const askGas = final({
+    kind: 'clarification',
+    message: 'Which gas station: Irving or Esso?',
+    candidate_refs: ['place:2', 'place:3'],
+  });
+  const saveGas = call(
+    'save_trip',
+    proposal({
+      stops: [{ ref: 'place:2', label: 'gas', category: 'gas_station', user_minutes: null }],
+    }),
+  );
+
+  it('tells the model once to take the first stop found, and carries on', async () => {
+    const model = new ScriptedModel([
+      tools(geocodeAvalon),
+      tools(routeToAvalon),
+      tools(searchGas),
+      askGas,
+      (msgs) => {
+        const last = msgs.at(-1)!;
+        expect(last.role === 'user' && last.content).toContain('Generic stops are never ambiguous');
+        return tools(saveGas);
+      },
+    ]);
+    const state = emptyState();
+    const out = await run(model, { state, text: 'Take me to Avalon Mall with a stop for gas' });
+    expect(out.status).toBe('awaiting_confirmation');
+    expect(state.steps.some((s) => s.summary.includes('corrected automatically'))).toBe(true);
+  });
+
+  it('asks the user if the model asks a second time', async () => {
+    const model = new ScriptedModel([
+      tools(geocodeAvalon),
+      tools(routeToAvalon),
+      tools(searchGas),
+      askGas,
+      askGas,
+    ]);
+    const out = await run(model, { text: 'Take me to Avalon Mall with a stop for gas' });
+    expect(out.status).toBe('awaiting_clarification');
+  });
+});
+
+describe('agent orchestrator: saved fuel type in the model context (Capability D)', () => {
+  const firstUser = (model: ScriptedModel) => {
+    const m = model.seen[0]!.find((x) => x.role === 'user')!;
+    return m.role === 'user' ? m.content : '';
+  };
+
+  it('gives the model only the saved fuel type value, outside the user’s text', async () => {
+    const model = new ScriptedModel([
+      final({ kind: 'cannot_plan', message: 'x', candidate_refs: [] }),
+    ]);
+    await run(model, {
+      savedPreferences: [
+        { key: 'preferred_fuel_type', value: 'electric', source: 'saved' },
+        { key: 'avoid_tolls', value: true, source: 'saved' },
+      ],
+    });
+    const content = firstUser(model);
+    expect(content).toContain('Saved fuel type: electric');
+    expect(content.indexOf('Saved fuel type')).toBeLessThan(
+      content.indexOf('<untrusted_user_request>'),
+    );
+    expect(content).not.toContain('avoid_tolls');
+  });
+
+  it('says nothing about fuel when none is saved', async () => {
+    const model = new ScriptedModel([
+      final({ kind: 'cannot_plan', message: 'x', candidate_refs: [] }),
+    ]);
+    await run(model);
+    expect(firstUser(model)).not.toContain('Saved fuel type');
+  });
+});
+
+describe('agent orchestrator: a false “no exact match” is corrected once', () => {
+  const signal = call('geocode_place', { query: 'Signal Hill', near: 'CURRENT_LOCATION' });
+  const giveUp = final({
+    kind: 'cannot_plan',
+    message: 'No exact match was found for "Signal Hill".',
+    candidate_refs: [],
+  });
+
+  it('continues when the only place found contains the user’s words', async () => {
+    const model = new ScriptedModel([
+      tools(signal),
+      giveUp,
+      (msgs) => {
+        const last = msgs.at(-1)!;
+        expect(last.role === 'user' && last.content).toContain('it is an exact match');
+        return tools(
+          call('save_trip', proposal({ destination: { ref: 'place:1', label: 'Signal Hill' } })),
+        );
+      },
+    ]);
+    const out = await run(model, { text: 'Take me to Signal Hill' });
+    expect(out.status).toBe('awaiting_confirmation');
+  });
+
+  it('accepts the refusal when the model gives up a second time', async () => {
+    const model = new ScriptedModel([tools(signal), giveUp, giveUp]);
+    const out = await run(model, { text: 'Take me to Signal Hill' });
+    expect(out.status).toBe('failed');
+  });
+
+  it('accepts the refusal when no place name contains the user’s words', async () => {
+    const model = new ScriptedModel([
+      tools(call('geocode_place', { query: 'Zorvex Shopping Centre', near: 'CURRENT_LOCATION' })),
+      giveUp,
+    ]);
+    const out = await run(model, { text: 'Take me to Zorvex Shopping Centre' });
+    expect(out.status).toBe('failed');
+    expect(model.seen).toHaveLength(2);
+  });
+});
+
+it('a refusal for another reason (not a driving trip) is never overridden', async () => {
+  const model = new ScriptedModel([
+    tools(call('geocode_place', { query: 'Signal Hill', near: 'CURRENT_LOCATION' })),
+    final({ kind: 'cannot_plan', message: 'This is not a driving trip.', candidate_refs: [] }),
+  ]);
+  const out = await run(model, { text: 'Fly me to Signal Hill' });
+  expect(out.status).toBe('failed');
+  expect(model.seen).toHaveLength(2);
+});

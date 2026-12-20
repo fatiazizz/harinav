@@ -11,8 +11,11 @@ confirms. Registered users can opt in to trip history and a small set of structu
 > **AI trip planning** (Capability A): describe a trip in plain English; the agent looks places up,
 > routes, and proposes a plan with assumptions and deadline checks; nothing is saved until you
 > confirm. Also: clarification questions, retry from the failed step, and the manual planner as a
-> prefilled fallback. Rate limits and daily cost caps; CI.
-> **Not yet implemented:** accounts, history screens, preferences (Capability D), live navigation.
+> prefilled fallback. **Accounts** (register, sign in, sign out), trip history you can switch on or
+> off and delete, moving guest trips to your account only with your consent, and **saved route
+> preferences** (Capability D: opt-in, visible, editable, deletable). Rate limits and daily cost
+> caps; CI.
+> **Not yet implemented:** live navigation (CP7).
 
 | Document | Purpose |
 |---|---|
@@ -124,6 +127,8 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
   need. When the stops it picks would double back, the backend picks better ones from the same
   results and says so on the plan.
 - An AI plan's stops are the first good matches along the route, not a full detour optimisation.
+- Saved preferences are used by AI planning; the manual planner uses only the options you tick.
+  Only four preferences exist (tolls, highways, usual stop time, fuel type).
 - The map uses Google's `DEMO_MAP_ID` unless `VITE_GOOGLE_MAPS_MAP_ID` is set.
 - See [docs/REQUIREMENTS_v1.1.md §7](docs/REQUIREMENTS_v1.1.md) for all deferred items.
 

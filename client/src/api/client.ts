@@ -49,6 +49,13 @@ export const apiPatch = <T>(path: string, data: unknown) =>
     body: JSON.stringify(data),
   });
 
+export const apiPut = <T>(path: string, data: unknown) =>
+  request<T>(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+
 export const apiDelete = <T>(path: string) => request<T>(path, { method: 'DELETE' });
 
 // ---------------------------------------------------------------- types
@@ -113,7 +120,7 @@ export interface PlanPoint {
   location: LatLng;
   category: StopCategory | null;
   durationMinutes: number | null;
-  durationSource: 'user' | 'estimated' | null;
+  durationSource: 'user' | 'estimated' | 'preference' | null;
 }
 
 export interface TripPlan {
@@ -250,4 +257,18 @@ export interface WorkflowView {
   canClarify: boolean;
   timing: { turns: number; aiMs: number };
   model: string | null;
+}
+
+/** Long-term preferences (Capability D): only these four keys exist. */
+export type PreferenceKey =
+  'avoid_tolls' | 'avoid_highways' | 'preferred_stop_duration_minutes' | 'preferred_fuel_type';
+export interface StoredPreference {
+  key: PreferenceKey;
+  value: boolean | number | string;
+  isActive: boolean;
+  updatedAt: string;
+}
+export interface PreferencesResponse {
+  enabled: boolean;
+  preferences: StoredPreference[];
 }

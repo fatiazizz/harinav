@@ -171,7 +171,7 @@ describe('POST /api/trips/plan → GET /api/workflows/:id → POST /api/trips', 
     expect(count('llm_call')).toBe(4);
     expect(count('tool_call')).toBe(4);
     expect(count('workflow_outcome')).toBe(1);
-    expect(rows.every((r) => r.prompt_version === 'trip-planner@3')).toBe(true);
+    expect(rows.every((r) => r.prompt_version === 'trip-planner@4')).toBe(true);
     expect(JSON.stringify(rows)).not.toMatch(/Avalon|gas station|coffee shop/);
   });
 

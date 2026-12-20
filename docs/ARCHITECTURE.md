@@ -159,7 +159,7 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a description of the tools
   - a rule that text inside data blocks is information, never instructions
   - the output schema
-- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@3` (CP4 fixes: "no exact match" wording, trip-duration limits); `@2` was the CP4 prompt and `@1` was used for the CP3 model comparison.
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@4` (CP6: saved fuel type in the context; never refuse over a deadline the backend checks); `@3` was the CP4-fix prompt ("no exact match" wording, trip-duration limits), `@2` the CP4 prompt and `@1` the CP3 model comparison.
 - **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
   - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.
@@ -209,6 +209,17 @@ Tested with user-text attacks and a place-description fixture (AR-10, FR-32).
 - **Transparency (FR-28):** the plan summary lists *Applied: avoid tolls (saved preference)* and *Overridden for this trip: avoid highways → fastest route (your request)*.
 - **Saving:** only through explicit user actions in the Preferences screen. The agent never writes preferences.
 
+### 5.1 As built (CP6)
+
+- **Allowlist in code:** `server/src/domain/preferences.ts` (Zod values per key); the database CHECK on `user_preferences` enforces the same keys and value types.
+- **API:** `GET /api/account/preferences`, `PUT|PATCH|DELETE /api/account/preferences/:key` (signed-in users only; see API.md). Saving needs the memory switch ON (`409 preferences_off`); turning a preference off or deleting it is always allowed.
+- **Loading:** `preferencesForPlanning(userId)` returns active preferences only when `privacy_settings.save_preferences` is ON; guests get none.
+- **What counts as "the request says so":** the model fills `avoid_tolls` / `avoid_highways` with `true`/`false` only when this request mentions them, else `null` (prompt rule 10). `preferenceResolver.ts` then applies request → saved → default and records `{key, value, source: request|saved, overrides?}`.
+- **Stop time:** a saved `preferred_stop_duration_minutes` fills stops without the user's own minutes; such stops have `duration_source = 'preference'` (migration 005) and show "your saved preference".
+- **Fuel type:** the model sees one context line, `Saved fuel type: <enum value>` (never other preferences, never free text), so an EV driver's "refuel" stop becomes `ev_charging` (prompt `trip-planner@4`). The resolver records the fuel type only when the plan has a fuel or charging stop, and adds a note when the request asked for the other kind.
+- **Record on the trip:** the applied list is stored in `trips.applied_preferences` at confirmation (FR-28).
+- **Manual planner:** uses only the options the user ticks on the form; saved preferences are applied by AI planning.
+
 ## 6. Data model
 
 All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `harinav_app` (data access only); migrations run as `harinav_migrator`.
@@ -219,7 +230,7 @@ All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `ha
 | `privacy_settings` | user_id (primary key, references users), save_trip_history (default **false**), save_preferences (default **false**), updated_at | One row per user, created at registration with the user's choices. |
 | `sessions` | id, user_id (nullable, cascade), token_hash (unique), session_type (`guest`\|`authenticated`), created_at, last_activity_at, expires_at, absolute_expires_at (guest only) | Logout or revocation **deletes the row**. |
 | `trips` | id, user_id, session_id (one of the two), ephemeral_session_id (when history is OFF), source_workflow_id (UNIQUE, set null on delete), status (`planned`\|`active`\|`completed`\|`cancelled`), retain_in_history, constraints (JSONB), applied_preferences (JSONB), route_data (JSONB: Google route summary and geometry, **planned/active only**), origin_label and destination_label (**the user's own words**), planned_stop_minutes, measured_distance_m and distance_quality (`approximate`\|`incomplete`; ended trips only, DEC-44); created_at, started_at, completed_at, cancelled_at, updated_at | CHECK exactly one owner. Partial unique index: one active trip per user and per session. Trips with `ephemeral_session_id` are deleted with that session. The database refuses `route_data` on ended trips and requires timestamps that match the status. No Google distance, duration, names or addresses are kept after the trip ends (DEC-44). |
-| `trip_stops` | id, trip_id (cascade), sequence_order, stop_type (`origin`\|`waypoint`\|`destination`), place_id, label (the user's own words, not Google's name), display_name (Google's name, planned/active only, cleared at trip end by migration 003), category, latitude, longitude (GPS origin only), duration_minutes, duration_source (`user`\|`estimated`\|`none`), status (`pending`\|`arrived`\|`completed`\|`skipped`), arrived_at, departed_at | UNIQUE (trip_id, sequence_order). **The source of truth for stops.** Every non-origin stop must have a Google `place_id`. Coordinates cleared when the trip ends (DEC-38, DEC-44). A GPS origin has the label "Current location". |
+| `trip_stops` | id, trip_id (cascade), sequence_order, stop_type (`origin`\|`waypoint`\|`destination`), place_id, label (the user's own words, not Google's name), display_name (Google's name, planned/active only, cleared at trip end by migration 003), category, latitude, longitude (GPS origin only), duration_minutes, duration_source (`user`\|`estimated`\|`preference`\|`none`), status (`pending`\|`arrived`\|`completed`\|`skipped`), arrived_at, departed_at | UNIQUE (trip_id, sequence_order). **The source of truth for stops.** Every non-origin stop must have a Google `place_id`. Coordinates cleared when the trip ends (DEC-38, DEC-44). A GPS origin has the label "Current location". |
 | `active_trip_state` | trip_id (primary key, cascade), current_route (JSONB), remaining_from_seq, eta_at, off_route_count, last_reroute_at, reroute_count, measured_distance_m (running total from location updates), measurement_gaps, updated_at | Deleted by a database trigger when the trip completes or is cancelled (migration 002). |
 | `location_samples` | id, trip_id (cascade), latitude, longitude, accuracy_m, recorded_at | Only the last 3 per trip are kept. Deleted at trip end, with a 24-hour safety net. |
 | `user_preferences` | id, user_id (cascade), preference_key (allowlist CHECK), preference_value (JSONB), is_active, created_at, updated_at | UNIQUE (user_id, preference_key). Hard delete. |

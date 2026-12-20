@@ -512,6 +512,7 @@ button.link {
 }
 .auth-form,
 .privacy-panel,
+.preferences-panel,
 .dialog {
   border: 1px solid #d9e2ec;
   border-radius: 8px;
@@ -548,4 +549,38 @@ label.check {
   gap: 0.6rem;
   align-items: center;
   flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- preferences (CP6) */
+.pref-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.6rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.pref-row {
+  border-top: 1px solid #eef2f6;
+  padding-top: 0.5rem;
+}
+.pref-row p {
+  margin: 0.15rem 0 0.35rem;
+}
+.pref-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.pref-controls {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pref-controls input[type='number'] {
+  width: 5rem;
+}
+button.danger {
+  color: #b42318;
 }

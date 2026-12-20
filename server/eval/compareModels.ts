@@ -64,6 +64,14 @@ const SCENARIOS = [
     text: 'Take me to Signal Hill. The whole trip should take no more than 30 minutes.',
     check: (o: Outcome) => o.status === 'awaiting_confirmation' && o.deadline === 'duration 30',
   },
+  {
+    // CP6: a saved electric fuel type turns a generic refuel stop into a charging stop.
+    id: 'saved_fuel_electric',
+    text: 'Drive me to Avalon Mall and stop to refuel on the way.',
+    saved: [{ key: 'preferred_fuel_type' as const, value: 'electric', source: 'saved' as const }],
+    check: (o: Outcome) =>
+      o.status === 'awaiting_confirmation' && o.stops.join(',') === 'ev_charging',
+  },
 ];
 
 interface Outcome {
@@ -100,6 +108,7 @@ for (const c of CANDIDATES) {
         state,
         model: adapter,
         maps: new FixtureMaps(),
+        ...('saved' in s ? { savedPreferences: s.saved } : {}),
         now,
         recordEvent: async (e) => {
           events.push(e);
@@ -151,6 +160,13 @@ for (const c of CANDIDATES) {
           text: o.text.slice(0, 160),
         },
       };
+      // EVAL_VERBOSE=1 prints the steps of failed runs (tool, error, summary; no user data).
+      if (process.env.EVAL_VERBOSE && !row.pass)
+        console.log(
+          JSON.stringify(
+            state.steps.map((x) => [x.tool, x.error ?? 'ok', x.summary.slice(0, 120)]),
+          ),
+        );
       results.push(row);
       console.log(JSON.stringify(row));
     }
