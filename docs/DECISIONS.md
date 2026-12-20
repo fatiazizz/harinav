@@ -1,0 +1,111 @@
+# HariNav — Decision Register
+
+**Status:** Approved by the project owner on 2026-12-20.
+**Purpose:** The single list of approved project decisions. Each decision has an ID that other documents refer to.
+**Changing a decision:** Only the project owner can change one. Add a new entry that supersedes the old one, and never edit history silently.
+
+## Document precedence
+
+If documents conflict, the higher one wins:
+
+1. **Original Hariat assessment** (confidential PDF, not in the repository). It is authoritative for *mandatory assessment compliance*. If an approved decision conflicts with a mandatory assessment requirement, stop and raise it with the owner.
+2. **`docs/DECISIONS.md`**, this file.
+3. **`docs/REQUIREMENTS_v1.1.md`**, the implementation specification.
+4. **`docs/ARCHITECTURE.md`**, the technical design.
+5. **`docs/IMPLEMENTATION_PLAN.md`**, the schedule and scope tiers.
+6. **`PROJECT_REQUIREMENTS.md`** (Persian, v1.0). A historical reference only, used where nothing above covers a topic. Its out-of-scope IDs are renamed `LEGACY-FR-*`.
+
+---
+
+## A. Scope, schedule and process
+
+| ID | Decision |
+|---|---|
+| DEC-01 | **The project is complete by the end of 2026-12-22.** That includes code, tests, documentation, setup instructions, demo scenarios and the video script. 2026-12-23 is reserved for the owner's rehearsal, recording and submission. No project work is scheduled on that day. |
+| DEC-02 | Priority order: (1) core product, (2) Capability A, (3) Capability D, (4) essential security, privacy and reliability, (5) testing and evaluation, (6) documentation and deliverables, (7) optional enhancements. A smaller, reliable, complete system beats a larger, incomplete one. |
+| DEC-03 | Capabilities: **A — Agentic Trip Planning Orchestrator** and **D — Privacy-Aware Trip Memory**. The other capabilities (B, C, E–J) are covered by design notes only. |
+| DEC-04 | Local execution is enough; the assessment (§8) needs no hosting. The repository must contain complete setup instructions. |
+| DEC-05 | Old out-of-scope IDs in v1.0 that clash with current IDs are renamed `LEGACY-FR-*`. Only FR-01 to FR-35 and the AR/NFR IDs in REQUIREMENTS_v1.1 are live requirements. |
+| DEC-06 | Eight checkpoints. **The owner reviews and approves at CP1, CP4, CP7 and CP8**; at CP2, CP3, CP5 and CP6 the full report is written, the work committed, and work continues unless there is a blocker, a failed critical test, a security concern or a material deviation. Each report covers: what was built, the key decisions in plain language, run and test commands, *actual* test results, errors and limitations, what the owner should verify, and the files worth reading. |
+| DEC-07 | Tests are reported as passed only when they actually ran and passed. Mocked tests are not presented as proof that the real OpenAI or Google integration works. |
+| DEC-08 | No custom GPS or driving simulator, and no simulation UI. Location testing uses Chrome DevTools geolocation overrides, lightweight test fixtures (labelled as test data) or a real recorded drive. |
+
+## B. Technology and environment
+
+| ID | Decision |
+|---|---|
+| DEC-09 | TypeScript for the frontend (React with Vite) and the backend (Node.js with Express). PostgreSQL. OpenAI API. Google Maps Platform. REST. |
+| DEC-10 | Node.js 24 LTS through fnm, pinned to this project (`.node-version`). Activated per terminal or command (`eval "$(fnm env)" && fnm use`). **Shell and personal configuration files, global git config, system PATH and macOS settings are never modified;** if a change is needed, the owner gets the exact instructions and makes it. No `sudo` without approval. |
+| DEC-11 | PostgreSQL 17 through Homebrew. No Docker. Mailpit is installed only if email-based authentication is reached. |
+| DEC-12 | Installing HariNav's development tools (fnm, Node 24, PostgreSQL 17, GitHub CLI; Mailpit only if email auth is built) and npm dependencies is authorised; each install is briefly explained first. Nothing outside HariNav is changed. |
+| DEC-13 | GitHub repository managed by Claude, with full authority for HariNav git and GitHub operations; **public visibility is authorised** (no further approval needed). A commit at each meaningful checkpoint, with clear messages and an AI co-author line. Never in the repository, remote URL, docs or logs: the assessment PDF, Word documents, `PROJECT_REQUIREMENTS.md` (contains assessment-derived content), verbatim assessment text, `.env` files, credentials, database dumps. Before the first public push, staged files, tracked files and history are checked for secrets and confidential material. Reviewers must have access before submission. |
+| DEC-14 | Approved technical defaults are in ARCHITECTURE.md. Ordinary technical choices use simple defaults without asking. Avoid unnecessary frameworks, dependencies, abstractions and custom tooling. |
+
+## C. Users, sessions and authentication
+
+| ID | Decision |
+|---|---|
+| DEC-15 | Guest sessions expire after **24 hours of inactivity**, and after **7 days** at most regardless of activity. |
+| DEC-16 | Registered sessions last **7 days, renewed by activity**. Logout revokes the session immediately. A password reset, if built, revokes all of the user's sessions. |
+| DEC-17 | **Authentication Option B.** Must-have: register, login, logout, Argon2id password hashing, hashed session tokens. If time permits: email verification (Mailpit) and password reset. **Without email verification, accounts are active immediately after registration**; this is a documented limitation and FR-02 is amended to match. |
+| DEC-18 | **Guest-to-account migration** is the lowest priority. If built: offered on register or login in the same browser that still holds the guest session; selected trips only, with explicit consent; guest preferences are never migrated; ownership is reassigned in one transaction (no copies); if both sides have an active trip, the user chooses which one stays active. If it isn't built, it is documented as a limitation. |
+
+## D. Trip planning and the agent
+
+| ID | Decision |
+|---|---|
+| DEC-19 | **A bounded tool-calling loop.** At most **6 agent turns**. Only allowlisted tools. Every tool call and argument is validated. Route data, stop durations, ETA and feasibility come only from deterministic backend code. Workflow state is kept and failed steps can be resumed. Nothing is saved without explicit user confirmation. |
+| DEC-20 | **Shared time budgets per planning request:** the cumulative AI model time is at most **10 seconds**, and the whole request is stopped at about **15 seconds**. Every model call, provider call and retry gets only the *remaining* budget. When the budget runs out, automatic calls stop, valid information and workflow state are kept, the reason is explained, and the user is offered a retry or a prefilled manual planner. Progress is shown. Real latency is measured and reported. A clarification answer from the user starts a new request with a fresh budget. |
+| DEC-21 | **Fallback:** when the AI or a provider fails, the user gets a manual planning form (origin, destination and stops with place autocomplete), prefilled with everything valid collected so far. |
+| DEC-22 | The `save_trip` tool can only *propose* a save. A trip is created only by the user's explicit confirmation, after backend permission checks. "Waiting for confirmation" is a status of the workflow, never of a trip. |
+| DEC-23 | Workflow statuses: `pending`, `processing`, `awaiting_clarification`, `awaiting_confirmation`, `completed`, `failed`, `cancelled`. Step statuses: `pending`, `in_progress`, `completed`, `failed`. |
+| DEC-24 | Driving only. At most **5 intermediate stops**, not counting origin and destination. The order the AI extracts is kept, and the user can reorder stops before confirming. No automatic route optimisation. |
+| DEC-25 | Departure time is now, unless the user gives one. Times are read in the user's local time zone. Relative deadlines ("in 20 minutes") are supported. |
+| DEC-26 | Stop durations come from a backend rules table. A duration the user gives always wins. System durations are always labelled as estimates. |
+| DEC-27 | **Traffic-aware** Google routing is used when available. If not, traffic-unaware routing is used and the user is told. Traffic, road conditions, places, distances and times are never invented. |
+| DEC-28 | Old FR-33 (place suggestions) is covered by `search_nearby_places`; there is no separate recommendation engine. Opening hours are shown for information when Google provides them, and are never used to validate or reject a route or to promise availability. |
+| DEC-29 | English only for the interface and the AI input. Distances in kilometres. |
+
+## E. Live navigation
+
+| ID | Decision |
+|---|---|
+| DEC-30 | **Must-have:** foreground browser location updates about every **15 seconds** during an active trip; ETA refreshed on every update; **off route** means more than **75 m** from the route line on **3 consecutive valid updates**; automatic rerouting at most **once per minute**, keeping the remaining stops and their order. Any change to the stops needs explicit confirmation. |
+| DEC-31 | Background tracking is deferred. It is documented that a web app cannot track location reliably in the background. |
+
+## F. Privacy, memory and data lifecycle
+
+| ID | Decision |
+|---|---|
+| DEC-32 | **Privacy-preserving defaults:** for new accounts, `save_trip_history` is **OFF** and `save_preferences` is **OFF**. Both are shown during registration with short explanations, and can be changed later. Persistent memory is never switched on silently, including for the demo. |
+| DEC-33 | **History off:** a confirmed trip keeps only the minimum data needed for planning and navigation, and is hard deleted with its operational data after completion, cancellation or the end of the session. Live location samples and route lines are never kept as history. If the user turns history off while saved trips exist, the app explains that existing trips are **kept** until the user deletes them, and offers an explicit "delete all history" action. Existing trips are never deleted silently. |
+| DEC-34 | **Preferences off:** stored preferences are not used and new ones cannot be saved. Existing preferences are kept until the user deletes them, and the app says so. |
+| DEC-35 | Supported preferences: **`avoid_tolls`, `avoid_highways`, `preferred_stop_duration_minutes`, `preferred_fuel_type`**. Values are structured and validated; there is no free text. A preference is saved only when the user explicitly enters or confirms it. Only relevant preferences are applied, and the applied ones are shown. The current request always wins. Deferred: `requires_accessible_parking`, `likes_coffee_stops`, free-text preferences and other personalisation. |
+| DEC-36 | Guest preferences stay in the session (the planning workflow) and never become account preferences. |
+| DEC-37 | Sensitive personal traits are never inferred or stored. |
+| DEC-38 | **Location minimisation:** precise GPS is never sent to the AI model. An origin from GPS is stored in history as the label "Current location" with no coordinates. Live location samples (at most the last 3 per trip) and route lines are deleted when the trip ends or is cancelled. Live data is kept apart from history. |
+| DEC-39 | Trips, their stops and their live data are **hard deleted**, and only by their owner. |
+| DEC-40 | Google Maps content is stored and cached only within Google's terms (only `place_id` is kept indefinitely). The exact terms are checked in Phase 0 and recorded in the security and privacy note. |
+
+## G. Security, reliability and evaluation
+
+| ID | Decision |
+|---|---|
+| DEC-41 | Required controls: prompt-injection defences; input and output validation; tool allowlist; ownership checks on every request; secure cookie sessions; rate limits and caps on guest usage; secrets on the server only; restricted browser and server Maps keys; redacted logs; least-privilege database user; timeouts and bounded retries; idempotent trip changes; evaluation and observability without unnecessary personal data; mocked or simulated data clearly labelled. Anything not built is documented, never claimed. |
+| DEC-42 | Evaluation: at least **12** cases, including unseen and adversarial ones. Reported separately as unit, integration (mocked providers), live-provider verification, end-to-end and AI evaluation results. Testing happens throughout development. |
+| DEC-43 | Assessment-compliance additions (REQUIREMENTS_v1.1 §4) are approved. Each is labelled *Mandatory (assessment)* or *Supporting (engineering)* and built in the simplest reliable way. Optional assessment capabilities are not treated as mandatory. No extra features just to make testing or demos easier. |
+| DEC-44 | **Google Maps storage terms (checked 2026-12-20, SECURITY_PRIVACY §2).** Only `place_id` is kept long-term. Google names, addresses, coordinates, route lines, distances and durations are held only operationally (planning workflow, planned/active trip) and deleted when the trip ends or the session expires. History shows the user's own labels. **Status: data model implemented this way in Phase 0; the resulting FR-14 change is PROPOSED and awaits owner approval at CP1** (see REQUIREMENTS_v1.1 FR-14 note). |
+
+## Superseded recommendations (for traceability)
+
+| Earlier proposal | Superseded by |
+|---|---|
+| Privacy switches ON by default | DEC-32 |
+| "Plan, then execute" with 1–2 AI calls | DEC-19 |
+| A 10-second limit per AI call | DEC-20 (shared budgets) |
+| Custom simulated drive for the demo | DEC-08 |
+| Docker for PostgreSQL and Mailpit | DEC-11 |
+| A line in `~/.zshrc` for Node switching | DEC-10 |
+| Private repository; approval needed to go public | DEC-13 |
+| Storing Google distance/duration and names in history | DEC-44 (pending CP1) |
+| Feature freeze on the evening of 22 Dec, documents on 23 Dec | DEC-01 |

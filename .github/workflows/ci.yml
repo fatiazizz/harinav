@@ -1,0 +1,65 @@
+name: CI
+
+# Regression check on every push and pull request (AR-14): type check, then the
+# unit and integration tests against a throwaway PostgreSQL 17 database.
+# External providers are NOT called in CI; those tests use mocks.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres # throwaway CI database, not a real secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # CI-only values for the throwaway database above (not real secrets).
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: harinav_dev
+      DB_TEST_NAME: harinav_test
+      DB_APP_USER: harinav_app
+      DB_APP_PASSWORD: ci-app-password
+      DB_MIGRATOR_USER: harinav_migrator
+      DB_MIGRATOR_PASSWORD: ci-migrator-password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Create databases and roles
+        run: npm run db:setup
+
+      - name: Formatting
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit and integration tests
+        run: npm test

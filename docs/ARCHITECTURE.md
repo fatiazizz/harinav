@@ -1,0 +1,270 @@
+# HariNav — Architecture and AI Design
+
+**Status:** Approved design, 2026-12-20. Nothing is implemented yet; the README will track implementation status.
+**Related:** requirements in `docs/REQUIREMENTS_v1.1.md` (FR, AR, NFR IDs); decisions in `docs/DECISIONS.md` (DEC IDs).
+This document will grow into deliverable DL-05. Measured latency and cost are added once real runs exist.
+
+---
+
+## 1. Principles
+
+1. **The AI proposes; the backend decides.** The model interprets text and proposes tool calls. Backend code validates, authorises and runs them (DEC-19).
+2. **Numbers come from code, not the model.** Distances, durations, ETA and feasibility are calculated deterministically in the backend (FR-20).
+3. **Places come from Google, not the model.** The AI never supplies coordinates. Tools refer to places only by references returned by earlier tool calls (FR-08).
+4. **Nothing is saved without a human click** (DEC-22).
+5. **Store as little as possible and delete on schedule** (DEC-32 to DEC-40).
+6. **Keep it simple:** one Express app, one React app, one PostgreSQL database. No agent frameworks and no queues.
+
+## 2. System overview and trust boundaries
+
+```
+┌──────────────── Browser (untrusted) ────────────────┐
+│ React + Vite (TypeScript)                            │
+│  • Google map drawn with the RESTRICTED browser key   │
+│  • geolocation (foreground only)                      │
+│  • talks ONLY to our API (HttpOnly session cookie)    │
+└───────────────┬──────────────────────────────────────┘
+                │ HTTPS/JSON  ── Trust boundary 1: every input validated (Zod),
+                ▼                 session + ownership checked, rate limited
+┌──────────────── Express API (trusted) ──────────────────────────────────┐
+│ modules: auth · sessions · trips · workflows · preferences · privacy    │
+│                                                                          │
+│ Agent layer                                                              │
+│  orchestrator ──► ModelAdapter ──────────► OpenAI API                    │
+│      │              (Trust boundary 2: model output is untrusted;        │
+│      │               schema-validated, allowlisted, never sees secrets,  │
+│      │               user IDs or coordinates)                            │
+│      ├─► toolRegistry (5 allowlisted tools, Zod-checked arguments)       │
+│      │      └─► MapsProvider adapter ───────► Google Places / Geocoding /│
+│      │           (Trust boundary 3: provider content is untrusted;       │
+│      │            trimmed to the fields needed, marked as data)  Routes  │
+│      ├─► domain/ (pure deterministic code: ETA, feasibility, durations,  │
+│      │            off-route geometry)                                    │
+│      └─► workflowManager (step state, recovery, budgets)                 │
+│                                                                          │
+│ Only repositories touch the DB, using the least-privilege role           │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                ▼
+        PostgreSQL 17 (app role: SELECT/INSERT/UPDATE/DELETE only)
+```
+
+## 3. Directory structure
+
+```
+harinav/
+├── client/src/
+│   ├── api/            typed fetch wrappers
+│   ├── features/       planner/ manual-planner/ map/ trip/ history/ preferences/ auth/ privacy/
+│   ├── components/     shared UI
+│   └── lib/            formatting (km, ETA, "estimated" labels)
+├── server/src/
+│   ├── config/         environment loading + validation (fails fast if a variable is missing)
+│   ├── db/             SQL migrations, pool, repositories
+│   ├── middleware/     session, auth, origin check, rate limit, validation, errors
+│   ├── modules/        auth/ sessions/ trips/ workflows/ preferences/ privacy/
+│   ├── agent/          orchestrator, budget, toolRegistry, tools/, prompts/, schemas/,
+│   │                   preferenceResolver, ModelAdapter (+ openai implementation)
+│   ├── integrations/   maps/ (MapsProvider + google implementation)
+│   ├── domain/         eta, feasibility, stopDurations, offRoute, labels
+│   └── jobs/           hourly clean-up
+├── server/test/        unit/ integration/ (mocked providers) live/ (opt-in, real keys)
+├── e2e/                Playwright journeys (2)
+├── eval/               evaluation cases + runner
+├── docs/               DECISIONS, REQUIREMENTS_v1.1, ARCHITECTURE, IMPLEMENTATION_PLAN,
+│                       API, SECURITY_PRIVACY, REMAINING_CAPABILITIES, TEST_REPORT
+├── .env.example  .node-version  package.json (npm workspaces)  README.md
+```
+
+## 4. Capability A: agent design
+
+### 4.1 Planning request flow
+
+1. `POST /api/trips/plan` creates a workflow (`processing`). The **budget** starts: 10 s of AI time and about 15 s overall (DEC-20).
+2. **Context building** (deterministic):
+   - The system prompt is versioned (`trip-planner@N`).
+   - Relevant preferences are added as structured JSON (§5).
+   - Earlier clarification answers are added.
+   - The user's text goes inside a clearly marked "untrusted user request" block.
+   - GPS is replaced with the token `CURRENT_LOCATION`, so **the model never sees coordinates**.
+3. **Loop of at most 6 model turns.** On each turn the model either:
+   - calls one or more allowlisted tools, or
+   - returns a **final structured answer**: `plan`, `clarification` or `cannot_plan` (strict JSON schema).
+4. **For each tool call**, the backend:
+   - checks it is in the allowlist
+   - validates the arguments with Zod
+   - checks the remaining budget
+   - reuses the result if this exact call already succeeded in this workflow (recovery and no repeats)
+   - runs it with timeout = min(tool cap, remaining budget)
+   - records the step (`pending → in_progress → completed|failed`)
+   - returns a **trimmed, marked** result to the model
+5. **Deterministic finalisation** after a `plan`:
+   - every place must be a reference returned by Google tools
+   - the final route is computed in the user's stop order with the resolved preferences
+   - stop durations, ETA and feasibility are calculated
+   - each value is labelled verified, estimated or unknown
+   - applied preferences and overrides are listed
+
+   The result is `awaiting_confirmation`, or `awaiting_clarification` for ambiguities, or a feasibility conflict shown with alternatives (FR-22).
+6. **Confirmation:** `POST /api/trips` with the workflow ID and the final stop order. This is the only way a trip gets created. A UNIQUE `source_workflow_id` makes double clicks harmless.
+7. **If the budget runs out or a step fails:**
+   - automatic calls stop
+   - the workflow becomes `failed`, with the reason and every completed step kept
+   - the user can retry (`POST /api/workflows/:id/retry`, which resumes and reuses completed steps) or use the manual planner, prefilled with everything valid so far
+
+**Budget rule.** Each model call's timeout is the smaller of the remaining *AI* budget and the remaining *overall* budget, minus a small reserve for finalisation. Provider calls are limited to 5 s and the remaining overall budget. Retries are allowed only if the budget still covers them. A clarification answer starts a new request with a fresh budget.
+
+### 4.2 Tools (allowlist)
+
+The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses, types and distances. It never sees coordinates or internal IDs.
+
+| Tool | Arguments (validated) | Does | Returns to model |
+|---|---|---|---|
+| `geocode_place` | `query` (1–120 chars), `bias`: `CURRENT_LOCATION` \| place ref \| none | Places text search / Geocoding | Up to 5 candidates: ref, name, address, types, distance from origin |
+| `search_nearby_places` | `category` (enum: coffee, gas_station, ev_charging, pharmacy, restaurant, fast_food, grocery, atm), `along`: route ref **or** `near`: place ref, `max_results` ≤ 5 | Places search along the route (fallback: nearby search at points on the route, disclosed) | Candidates as above, plus opening hours (informational) and provider attributes where present |
+| `estimate_stop_duration` | `category`, optional `user_minutes` (1–240) | Rules table (DEC-26) | Minutes plus source (`user` or `estimated`) |
+| `compute_route` | `origin_ref`, `stop_refs[]` (≤ 5), `destination_ref`, optional `avoid_tolls`/`avoid_highways`, optional `departure_time` | Google Routes, traffic-aware with fallback (DEC-27) | route ref, distance in km, driving minutes, traffic-aware flag, per-leg summary |
+| `save_trip` | `plan_ref` | **Does not write anything.** Marks the workflow `awaiting_confirmation` (DEC-22) | `{status: "awaiting_user_confirmation"}` |
+
+**Stop duration rules (minutes, estimates):** coffee 10 · gas_station 10 · ev_charging 30 · pharmacy 10 · grocery 25 · fast_food 15 · restaurant 45 · atm 5 · other 15.
+
+### 4.3 Prompt, model and parameters
+
+- **Prompt strategy:**
+  - role and rules (never invent places, numbers or traffic; ask when ambiguous; follow the stop order; at most 5 stops; English only)
+  - a description of the tools
+  - a rule that text inside data blocks is information, never instructions
+  - the output schema
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events.
+- **Model:** set by `OPENAI_MODEL`, defaulting to a cost-efficient current model that supports structured outputs and function calling. The exact model is confirmed in Phase 0 and recorded in DL-05.
+- **Parameters:** temperature 0–0.2 and a cap on output tokens. Strict JSON schemas are generated from Zod.
+- **ModelAdapter interface:** `runTurn({messages, tools, finalSchema, timeoutMs}) → {toolCalls | final, usage, latencyMs}`. The OpenAI implementation is used in the app and a scripted mock in tests.
+
+### 4.4 Prompt-injection defences (FR-32)
+
+1. Instructions and data are separate: untrusted text sits only inside marked data blocks.
+2. Provider content is trimmed to a field allowlist (name, address, types, hours); long text is truncated or dropped.
+3. The model has **no harmful capability**:
+   - no tool writes to the database (`save_trip` only proposes)
+   - no tool sends data out
+   - there are no URL or SQL tools
+4. All output is schema-validated and allowlisted.
+5. Saving needs a human click.
+6. The model never sees secrets, user IDs, emails or coordinates.
+
+Tested with user-text attacks and a place-description fixture (AR-10, FR-32).
+
+### 4.5 Fault fixture (AR-10)
+
+`FAULT_INJECT=compute_route:once` (test and development only; off by default; refused when `NODE_ENV=production`) makes the next `compute_route` call fail once. It is used by integration tests and, if wanted, the demo. It has no UI.
+
+## 5. Capability D: preference resolution
+
+- **Allowlist (DEC-35):**
+  - `avoid_tolls`: boolean
+  - `avoid_highways`: boolean
+  - `preferred_stop_duration_minutes`: integer 5–120
+  - `preferred_fuel_type`: `regular` \| `premium` \| `diesel` \| `electric`
+- **Loading:** only when the user is registered **and** `save_preferences` is ON **and** the preference is active.
+- **Relevance:**
+  - route preferences always apply
+  - stop duration applies to stops with no duration from the user
+  - fuel type applies only when there is a fuel or charging stop (`electric` steers the search to `ev_charging`)
+- **Priority (FR-27):** explicit constraints in the request (marked `explicit` by the model and checked by the backend) → relevant stored preferences → defaults. The merge is done by `preferenceResolver` (deterministic and unit-tested), not by the model.
+- **Transparency (FR-28):** the plan summary lists *Applied: avoid tolls (saved preference)* and *Overridden for this trip: avoid highways → fastest route (your request)*.
+- **Saving:** only through explicit user actions in the Preferences screen. The agent never writes preferences.
+
+## 6. Data model
+
+All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `harinav_app` (data access only); migrations run as `harinav_migrator`.
+
+| Table | Key columns | Rules |
+|---|---|---|
+| `users` | id, email, password_hash, account_status (`active`\|`pending_verification`\|`disabled`), email_verified_at, created_at, updated_at, last_login_at | Unique index on `lower(email)`. Login requires `active`. |
+| `privacy_settings` | user_id (primary key, references users), save_trip_history (default **false**), save_preferences (default **false**), updated_at | One row per user, created at registration with the user's choices. |
+| `sessions` | id, user_id (nullable, cascade), token_hash (unique), session_type (`guest`\|`authenticated`), created_at, last_activity_at, expires_at, absolute_expires_at (guest only) | Logout or revocation **deletes the row**. |
+| `trips` | id, user_id, session_id (one of the two), ephemeral_session_id (when history is OFF), source_workflow_id (UNIQUE, set null on delete), status (`planned`\|`active`\|`completed`\|`cancelled`), retain_in_history, constraints (JSONB), applied_preferences (JSONB), route_data (JSONB: Google route summary and geometry, **planned/active only**), origin_label and destination_label (**the user's own words**), planned_stop_minutes; created_at, started_at, completed_at, cancelled_at, updated_at | CHECK exactly one owner. Partial unique index: one active trip per user and per session. Trips with `ephemeral_session_id` are deleted with that session. The database refuses `route_data` on ended trips and requires timestamps that match the status. No Google distance, duration, names or addresses are kept after the trip ends (DEC-44). |
+| `trip_stops` | id, trip_id (cascade), sequence_order, stop_type (`origin`\|`waypoint`\|`destination`), place_id, label (the user's own words, not Google's name), category, latitude, longitude (GPS origin only), duration_minutes, duration_source (`user`\|`estimated`\|`none`), status (`pending`\|`arrived`\|`completed`\|`skipped`), arrived_at, departed_at | UNIQUE (trip_id, sequence_order). **The source of truth for stops.** Every non-origin stop must have a Google `place_id`. Coordinates cleared when the trip ends (DEC-38, DEC-44). A GPS origin has the label "Current location". |
+| `active_trip_state` | trip_id (primary key, cascade), current_route (JSONB), remaining_from_seq, eta_at, off_route_count, last_reroute_at, reroute_count, updated_at | Deleted when the trip completes or is cancelled. |
+| `location_samples` | id, trip_id (cascade), latitude, longitude, accuracy_m, recorded_at | Only the last 3 per trip are kept. Deleted at trip end, with a 24-hour safety net. |
+| `user_preferences` | id, user_id (cascade), preference_key (allowlist CHECK), preference_value (JSONB), is_active, created_at, updated_at | UNIQUE (user_id, preference_key). Hard delete. |
+| `workflow_states` | id, session_id (NOT NULL, cascade), user_id (nullable), trip_id (set null on delete), status, current_step, prompt_version, model, input_text, plan_data, execution_data (steps[]), clarifications, error_code, created_at, updated_at, completed_at | Access: same session **or** same user. Deleted with its session. |
+| `evaluation_events` | id, workflow_id (set null on delete), event_type (`llm_call`\|`tool_call`\|`workflow_outcome`\|`eval_case`), prompt_version, model, tool_name, success, error_code, latency_ms, input_tokens, output_tokens, est_cost_usd, created_at | **No user ID, raw text or coordinates.** Kept 30 days. |
+| *(T)* `auth_tokens` | id, user_id, token_hash, token_type, expires_at, used_at | Created only if FR-02(T) is built. Single use, consumed atomically. |
+
+## 7. Data lifecycle and retention (NFR-02)
+
+| Data | Kept until | Removed by |
+|---|---|---|
+| Guest session and everything it owns | 24 h idle / 7 days at most | Hourly job (cascade) |
+| Registered session | 7 days idle (rolling), or logout | Logout deletes it; the job removes expired ones |
+| Trip with history OFF (or guest trip) | Completion, cancellation, or the end of the owning or ephemeral session | Status change handler + cascade |
+| Trip with history ON | Until the user deletes it (one, or all) | Delete endpoints (hard delete) |
+| `route_data`, `active_trip_state`, `location_samples`, stop coordinates | Trip completion or cancellation | Status change handler; job safety net (24 h) |
+| Workflows (contain the request text) | With their session | Cascade |
+| Preferences | Until the user deletes them | Delete endpoint |
+| Evaluation events | 30 days | Hourly job |
+| Google content (names, addresses, coordinates, route lines, distances, durations) | Only while planning or while the trip is planned/active; only `place_id` long-term (DEC-44) | Trip-end handler; database CHECK on `route_data`; session cascade for workflows |
+
+## 8. API (summary; full examples in `docs/API.md`, AR-05)
+
+| Group | Endpoints |
+|---|---|
+| Session | `GET /api/session` (creates a guest session if there is none) |
+| Auth | `POST /api/auth/register` (includes privacy choices) · `POST /api/auth/login` · `POST /api/auth/logout` · *(T)* verify-email, resend-verification, forgot-password, reset-password |
+| Planning | `POST /api/trips/plan` · `GET /api/workflows/:id` · `POST /api/workflows/:id/clarify` · `POST /api/workflows/:id/retry` · `POST /api/trips/plan/manual` (fallback; same deterministic pipeline, no AI) · `GET /api/places/autocomplete` (server proxy) |
+| Trips | `POST /api/trips` (confirm) · `GET /api/trips` · `GET /api/trips/:id` · `PATCH /api/trips/:id/status` · `POST /api/trips/:id/location` · `PATCH /api/trips/:id/stops/:stopId` (arrived, continue, skip) · `DELETE /api/trips/:id` · `DELETE /api/trips` (delete all of the caller's history) |
+| Memory and privacy | `GET/POST /api/preferences` · `PATCH/DELETE /api/preferences/:id` · `GET/PATCH /api/privacy-settings` |
+
+**Authentication assumptions:** an HttpOnly cookie holds a random token; the database stores only its SHA-256 hash. Requests that change data must be JSON and must have an `Origin` header matching the app (CSRF protection). Unknown or other users' resources return 404.
+
+**Rate limits (AR-16):**
+- planning: 20 a day per guest session, 30 an hour per IP, 60 a day per user
+- login: 5 a minute per IP
+- location updates: 1 every 5 s per trip
+
+## 9. Live navigation (DEC-30)
+
+- **Client:** `watchPosition` while the trip page is in the foreground. One update is sent about every 15 s. Updates with accuracy worse than 100 m are dropped as invalid.
+- **Server, on each update:**
+  - store the sample (keep the last 3)
+  - measure the distance to the current route line (`domain/offRoute`, unit-tested)
+  - refresh the ETA deterministically: remaining driving time scaled by the remaining distance, plus remaining stop durations; labelled estimated
+  - within 75 m of the next stop, mark it `arrived`; the user taps **Continue** or **Skip**
+- **Rerouting:** after 3 consecutive off-route updates, and at least 60 s since the last reroute, call `compute_route` from the current position through the **remaining stops in the same order** and update `active_trip_state`. Stops never change without confirmation.
+- **Testing:** unit tests with fixed coordinate sequences (labelled test data), integration tests, and manual checks with Chrome DevTools → Sensors → Location. **No simulator UI (DEC-08).**
+- **Limitation:** no reliable tracking while the screen is off or the tab is in the background (DEC-31).
+
+## 10. Reliability and failure handling
+
+| Case | Behaviour |
+|---|---|
+| Model timeout, invalid output or budget exhausted | Stop, keep the steps, explain, offer retry or the prefilled manual planner |
+| Provider 5xx or timeout | One retry for read-only calls if the budget allows; then a failed step with resume available |
+| Zero results | The model may re-plan within its turn and time budget; otherwise a clarification or a "not found" message |
+| Repeated or concurrent confirm, status change or delete | Idempotent: unique `source_workflow_id`, setting the current status does nothing, a repeat delete returns 204 |
+| Database error during a status change | Transaction rollback; the trip is unchanged |
+
+## 11. Observability and evaluation
+
+- **Logs:** pino, with redaction of `email`, `password`, `token`, `cookie`, `lat`, `lng` and request text.
+- **`evaluation_events`:** written for every model call, tool call and workflow outcome. This is the source of the latency and cost figures in DL-05.
+- **Evaluation runner (`npm run eval`):** at least 12 cases (ambiguity, multi-stop order, impossible deadline, malformed tool output, hallucination attempt, model timeout, location denial, route change, injection by user text and by place content, preference override, unseen phrasing). It runs on **mocked providers** in CI and **live** (opt-in) before submission. The two modes are reported separately.
+
+## 12. Testing strategy (DEC-42)
+
+| Level | Tool | Scope |
+|---|---|---|
+| Unit | Vitest | domain/ (ETA, feasibility, off-route, durations, labels), preferenceResolver, validators, budget |
+| Integration | Vitest + Supertest, mocked ModelAdapter and MapsProvider, test database | API, ownership, agent loop, recovery, idempotency, retention |
+| Live-provider | Opt-in Vitest suite (`npm run test:live`) with real keys | Geocode, search, route, one full agent plan; results and latency recorded |
+| End-to-end | Playwright (2 journeys) | Guest plan → confirm; register (memory ON) → save preference → it affects the next trip → delete |
+| AI evaluation | `npm run eval` | §11 |
+
+CI (GitHub Actions) on every push runs type checks, unit and integration tests, and the mocked evaluation.
+
+## 13. Technical defaults
+
+- **Stack:** npm workspaces · Vite + React + TypeScript · Express + TypeScript · `pg` with plain SQL migrations · Zod · OpenAI official SDK · Google REST calls through `fetch` behind `MapsProvider` · `@vis.gl/react-google-maps` · Argon2id (pre-built library) · `helmet` · `express-rate-limit` · `pino` · Vitest · Supertest · Playwright.
+- **Two Google keys:**
+  - browser key: Maps JavaScript API only, limited to `localhost` sites
+  - server key: Places (New), Geocoding and Routes only, never sent to the client
