@@ -272,3 +272,66 @@ export interface PreferencesResponse {
   enabled: boolean;
   preferences: StoredPreference[];
 }
+
+// ---------------------------------------------------------------- live navigation (CP7)
+export type StopStatus = 'pending' | 'arrived' | 'completed' | 'skipped';
+export type NavigationNotice =
+  | 'started'
+  | 'on_route'
+  | 'off_route'
+  | 'rerouted'
+  | 'reroute_waiting'
+  | 'reroute_failed'
+  | 'inaccurate'
+  | 'too_soon'
+  | 'arrived_stop'
+  | 'left_stop'
+  | 'arrived_destination'
+  | 'stop_done'
+  | 'stop_skipped';
+
+export interface NavigationView {
+  tripId: string;
+  startedAt: string;
+  route: {
+    encodedPolyline: string;
+    distanceMeters: number;
+    durationSeconds: number;
+    trafficAware: boolean;
+    computedAt: string;
+  };
+  stops: {
+    seq: number;
+    kind: 'stop' | 'destination';
+    label: string;
+    displayName: string | null;
+    location: LatLng;
+    minutes: number;
+    status: StopStatus;
+  }[];
+  next: {
+    seq: number;
+    label: string;
+    displayName: string | null;
+    kind: string;
+    status: StopStatus;
+  } | null;
+  eta: string | null;
+  remainingDistanceM: number | null;
+  remainingDrivingS: number | null;
+  remainingStopS: number | null;
+  deadline: {
+    kind: 'clock' | 'relative' | 'duration';
+    at: string;
+    status: 'on_time' | 'at_risk' | 'late';
+    minutes: number;
+  } | null;
+  offRoute: { count: number; needed: number; thresholdM: number; distanceM: number | null };
+  reroutes: { count: number; lastAt: string | null };
+  accuracyM: number | null;
+  maxAccuracyM: number;
+  updateIntervalMs: number;
+  notice: NavigationNotice | null;
+  lastUpdateAt: string | null;
+  arrivedAtDestination: boolean;
+}

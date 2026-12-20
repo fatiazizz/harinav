@@ -1,0 +1,181 @@
+import { expect, test, type Route } from '@playwright/test';
+
+// CP7 live navigation in a real browser. The browser's position comes from
+// Playwright's geolocation override (the same mechanism as Chrome DevTools →
+// Sensors → Location); there is no simulator in the app (DEC-08).
+
+test('live: plan, confirm, start navigation, follow an update, reload, and end the trip', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  // Planning as in guest-manual-plan.spec.ts (live Google Places and Routes).
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Plan it myself' }).click();
+  await page.getByRole('radio', { name: 'My current location' }).click();
+  await expect(page.getByText(/Location found/)).toBeVisible();
+  await page.getByRole('button', { name: '+ Add a stop' }).click();
+  await page.getByRole('combobox', { name: 'Stop 1' }).fill('Tim Hortons Water Street');
+  await page.getByRole('listbox').getByRole('option').first().click();
+  await page.locator('select').first().selectOption('coffee');
+  await page.getByRole('combobox', { name: 'Destination' }).fill('Signal Hill');
+  await page.getByRole('listbox').getByRole('option').first().click();
+  await page.getByRole('button', { name: 'Plan route' }).click();
+  await expect(page.locator('.summary').getByText('Route summary')).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm and save trip' }).click();
+  await expect(page.getByText('Status: planned')).toBeVisible();
+
+  // Start: the route is recalculated from the current position.
+  await page.getByRole('button', { name: 'Start navigation' }).click();
+  const nav = page.getByTestId('navigation');
+  await expect(nav.getByRole('heading', { name: 'Navigating' })).toBeVisible();
+  await expect(page.getByTestId('nav-notice')).toContainText('Navigation started');
+  await expect(page.getByTestId('nav-next')).toContainText('Next');
+  await expect(page.getByTestId('nav-eta')).not.toHaveText('—');
+  await expect(page.getByTestId('nav-stops').getByRole('listitem')).toHaveCount(2);
+
+  // Move a little along the way; the next update (about 15 s) refreshes the view.
+  await context.setGeolocation({ latitude: 47.57, longitude: -52.72, accuracy: 15 });
+  // The server's view now reports the new fix's accuracy (±15 m instead of the start's ±20 m).
+  await expect(page.getByTestId('nav-gps')).toHaveText(/Location ±15 m/, { timeout: 25_000 });
+
+  // A reload restores the active session from the server.
+  await page.reload();
+  await expect(page.getByTestId('nav-resumed')).toBeVisible();
+  await expect(page.getByTestId('nav-eta')).not.toHaveText('—');
+
+  // End the trip (guest: not kept; route and positions deleted).
+  page.on('dialog', (d) => void d.accept());
+  await page.getByRole('button', { name: 'End trip' }).click();
+  await expect(page.getByTestId('trip-ended')).toContainText('Trip completed');
+  await expect(page.getByTestId('navigation')).toHaveCount(0);
+});
+
+// ---------------------------------------------------------------- mocked API: what the user sees
+const TRIP = '00000000-0000-4000-8000-0000000000bb';
+const baseView = {
+  tripId: TRIP,
+  startedAt: '2026-12-21T15:00:00.000Z',
+  route: {
+    encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+    distanceMeters: 5000,
+    durationSeconds: 600,
+    trafficAware: true,
+    computedAt: '2026-12-21T15:00:00.000Z',
+  },
+  stops: [
+    {
+      seq: 1,
+      kind: 'stop',
+      label: 'coffee',
+      displayName: 'Tim Hortons',
+      location: { lat: 47.56, lng: -52.71 },
+      minutes: 10,
+      status: 'pending',
+    },
+    {
+      seq: 2,
+      kind: 'destination',
+      label: 'signal hill',
+      displayName: 'Signal Hill',
+      location: { lat: 47.57, lng: -52.68 },
+      minutes: 0,
+      status: 'pending',
+    },
+  ],
+  next: { seq: 1, label: 'coffee', displayName: 'Tim Hortons', kind: 'stop', status: 'pending' },
+  eta: '2026-12-21T15:20:00.000Z',
+  remainingDistanceM: 4200,
+  remainingDrivingS: 500,
+  remainingStopS: 600,
+  deadline: { kind: 'relative', at: '2026-12-21T15:40:00.000Z', status: 'on_time', minutes: 20 },
+  offRoute: { count: 0, needed: 3, thresholdM: 75, distanceM: 10 },
+  reroutes: { count: 0, lastAt: null },
+  accuracyM: 15,
+  maxAccuracyM: 100,
+  updateIntervalMs: 15000,
+  notice: 'on_route',
+  lastUpdateAt: '2026-12-21T15:05:00.000Z',
+  arrivedAtDestination: false,
+};
+
+test('mocked: an active trip is resumed, and reroutes, deadlines and skips are explained', async ({
+  page,
+}) => {
+  let view: Record<string, unknown> = baseView;
+  const posted: string[] = [];
+  await page.route('https://maps.googleapis.com/**', (r) => r.abort());
+  await page.route('**/api/**', async (route: Route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const summary = {
+      id: TRIP,
+      status: 'active',
+      retainInHistory: false,
+      originLabel: 'Current location',
+      destinationLabel: 'signal hill',
+      plannedStopMinutes: 10,
+      createdAt: '2026-12-21T14:55:00.000Z',
+    };
+    if (path === '/api/trips' && req.method() === 'GET') return json({ trips: [summary] });
+    if (path === `/api/trips/${TRIP}`) return json({ trip: { ...summary, stops: [], plan: null } });
+    if (path === `/api/trips/${TRIP}/navigation`) return json({ navigation: view });
+    if (req.method() === 'POST' && path.startsWith(`/api/trips/${TRIP}/`)) {
+      posted.push(path.replace(`/api/trips/${TRIP}/`, ''));
+      if (path.endsWith('/location')) {
+        view = {
+          ...baseView,
+          notice: 'rerouted',
+          reroutes: { count: 1, lastAt: '2026-12-21T15:06:00.000Z' },
+          deadline: { ...baseView.deadline, status: 'at_risk', minutes: 3 },
+        };
+      }
+      if (path.endsWith('/skip')) {
+        view = {
+          ...baseView,
+          notice: 'stop_skipped',
+          stops: [{ ...baseView.stops[0], status: 'skipped' }, baseView.stops[1]],
+          next: {
+            seq: 2,
+            label: 'signal hill',
+            displayName: 'Signal Hill',
+            kind: 'destination',
+            status: 'pending',
+          },
+        };
+      }
+      return json({ navigation: view });
+    }
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await expect(page.getByTestId('nav-resumed')).toBeVisible();
+  await expect(page.getByTestId('nav-next')).toContainText('Tim Hortons');
+  await expect(page.getByTestId('nav-deadline')).toContainText(
+    'your time window, counted from when you started',
+  );
+  await expect(page.getByTestId('nav-deadline')).toContainText('on time, 20 min to spare');
+
+  // The first location update (sent about 2 s after the page opens) brings a reroute.
+  await expect(page.getByTestId('nav-notice')).toHaveText(
+    'New route from where you are, keeping your remaining stops in the same order.',
+    { timeout: 10_000 },
+  );
+  await expect(page.getByTestId('nav-deadline')).toContainText('at risk: 3 min to spare');
+  expect(posted).toContain('location');
+
+  // Skipping needs the user's confirmation.
+  let asked = '';
+  page.once('dialog', (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await page.getByRole('button', { name: 'Skip this stop' }).click();
+  expect(asked).toContain('Skip coffee?');
+  await expect(page.getByTestId('nav-next')).toContainText('Signal Hill');
+  await expect(page.getByTestId('nav-stops').getByRole('listitem')).toHaveCount(1);
+  expect(posted).toContain('stops/1/skip');
+});

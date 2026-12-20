@@ -1,6 +1,6 @@
 import { AdvancedMarker, APIProvider, Map, Pin, Polyline, useMap } from '@vis.gl/react-google-maps';
 import { useEffect } from 'react';
-import type { LatLng, TripPlan } from '../../api/client';
+import type { LatLng, NavigationView, TripPlan } from '../../api/client';
 
 // The browser key is restricted to the Maps JavaScript API and localhost
 // (SECURITY_PRIVACY §4); it is visible to the browser by design.
@@ -14,6 +14,10 @@ interface Props {
   plan: TripPlan | null;
   /** Shown before a plan exists, e.g. the user's current location. */
   focus?: LatLng | null;
+  /** During live navigation: the current route and stops, shown instead of the plan. */
+  navigation?: NavigationView | null;
+  /** During live navigation: the user's latest position. */
+  position?: LatLng | null;
 }
 
 function markerLabel(index: number, total: number): string {
@@ -39,7 +43,57 @@ function FitToContent({ plan, focus }: Props) {
   return null;
 }
 
-export function TripMap({ plan, focus }: Props) {
+/** Fits the map to the navigation route once when navigation starts (not on every update). */
+function FitToNavigation({ navigation, position }: Pick<Props, 'navigation' | 'position'>) {
+  const map = useMap();
+  const tripId = navigation?.tripId;
+  useEffect(() => {
+    if (!map || !navigation) return;
+    const bounds = new google.maps.LatLngBounds();
+    navigation.stops.forEach((s) => bounds.extend(s.location));
+    if (position) bounds.extend(position);
+    map.fitBounds(bounds, 48);
+    // Only when a navigation session starts or is restored.
+  }, [map, tripId]);
+  return null;
+}
+
+function NavigationLayer({
+  navigation,
+  position,
+}: Required<Pick<Props, 'navigation' | 'position'>>) {
+  if (!navigation) return null;
+  return (
+    <>
+      <Polyline
+        encodedPath={navigation.route.encodedPolyline}
+        strokeColor="#1a73e8"
+        strokeOpacity={0.9}
+        strokeWeight={6}
+      />
+      {navigation.stops.map((s, i) => {
+        const done = s.status === 'completed' || s.status === 'skipped';
+        return (
+          <AdvancedMarker key={s.seq} position={s.location} title={s.displayName ?? s.label}>
+            <Pin
+              background={done ? '#9aa0a6' : s.kind === 'stop' ? '#f29900' : '#d93025'}
+              borderColor="#ffffff"
+              glyphColor="#ffffff"
+              glyphText={s.kind === 'destination' ? 'B' : String(i + 1)}
+            />
+          </AdvancedMarker>
+        );
+      })}
+      {position && (
+        <AdvancedMarker position={position} title="You are here" zIndex={10}>
+          <div className="you-are-here" aria-label="Your position" />
+        </AdvancedMarker>
+      )}
+    </>
+  );
+}
+
+export function TripMap({ plan, focus, navigation = null, position = null }: Props) {
   if (!BROWSER_KEY) {
     return (
       <div className="map-placeholder" role="status">
@@ -60,7 +114,8 @@ export function TripMap({ plan, focus }: Props) {
         disableDefaultUI={false}
         clickableIcons={false}
       >
-        {plan && (
+        <NavigationLayer navigation={navigation} position={position} />
+        {!navigation && plan && (
           <>
             <Polyline
               encodedPath={plan.encodedPolyline}
@@ -86,12 +141,16 @@ export function TripMap({ plan, focus }: Props) {
             ))}
           </>
         )}
-        {!plan && focus && (
+        {!navigation && !plan && focus && (
           <AdvancedMarker position={focus} title="Your location">
             <Pin background="#188038" borderColor="#ffffff" glyphColor="#ffffff" glyphText="•" />
           </AdvancedMarker>
         )}
-        <FitToContent plan={plan} focus={focus ?? null} />
+        {navigation ? (
+          <FitToNavigation navigation={navigation} position={position} />
+        ) : (
+          <FitToContent plan={plan} focus={focus ?? null} />
+        )}
       </Map>
     </APIProvider>
   );

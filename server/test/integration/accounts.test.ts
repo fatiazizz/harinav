@@ -16,6 +16,8 @@ import { FakeMaps } from '../helpers/fakeMaps.js';
 const ORIGIN = env.APP_ORIGIN;
 const app = createApp({ rateLimits: { loginPerIpHour: 1000, registerPerIpHour: 1000 } });
 const PASSWORD = 'correct horse battery';
+/** Navigation starts from the user's position (CP7). */
+const START = { location: { lat: 47.5615, lng: -52.7126, accuracyM: 10 } };
 
 beforeEach(async () => {
   await clearAllTables();
@@ -216,7 +218,7 @@ describe('trip history (FR-14, FR-15, DEC-32, DEC-33)', () => {
     const off = new Browser();
     await off.register('off@example.com');
     const t1 = await off.trip();
-    await off.send('post', `/api/trips/${t1}/start`);
+    await off.send('post', `/api/trips/${t1}/start`, START);
     const done = await off.send('post', `/api/trips/${t1}/complete`);
     expect(done.body).toMatchObject({ kept: false, trip: { status: 'completed', plan: null } });
     expect((await off.get(`/api/trips/${t1}`)).status).toBe(404);
@@ -286,8 +288,9 @@ describe('trip lifecycle (FR-13)', () => {
     await b.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
     const id = await b.trip();
     expect((await b.send('post', `/api/trips/${id}/complete`)).status).toBe(409);
-    expect((await b.send('post', `/api/trips/${id}/start`)).body.trip.status).toBe('active');
-    expect((await b.send('post', `/api/trips/${id}/start`)).status).toBe(409);
+    expect((await b.send('post', `/api/trips/${id}/start`, START)).body.navigation.tripId).toBe(id);
+    expect((await b.get(`/api/trips/${id}`)).body.trip.status).toBe('active');
+    expect((await b.send('post', `/api/trips/${id}/start`, START)).status).toBe(409);
     expect((await b.send('post', `/api/trips/${id}/complete`)).body.trip.status).toBe('completed');
     const again = await b.send('post', `/api/trips/${id}/cancel`);
     expect(again.status).toBe(409);
@@ -300,8 +303,8 @@ describe('trip lifecycle (FR-13)', () => {
     await b.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
     const t1 = await b.trip('one');
     const t2 = await b.trip('two');
-    await b.send('post', `/api/trips/${t1}/start`);
-    const second = await b.send('post', `/api/trips/${t2}/start`);
+    await b.send('post', `/api/trips/${t1}/start`, START);
+    const second = await b.send('post', `/api/trips/${t2}/start`, START);
     expect(second.status).toBe(409);
     expect(second.body.error.code).toBe('active_trip_exists');
     expect((await b.get(`/api/trips/${t2}`)).body.trip.status).toBe('planned');
@@ -375,10 +378,10 @@ describe('guest trips after sign-in: explicit consent (FR-03, DEC-18)', () => {
     const acct = new Browser();
     await acct.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
     const accountTrip = await acct.trip('account trip');
-    await acct.send('post', `/api/trips/${accountTrip}/start`);
+    await acct.send('post', `/api/trips/${accountTrip}/start`, START);
 
     const { b, ids } = await guestWithTrips(1);
-    await b.send('post', `/api/trips/${ids[0]}/start`);
+    await b.send('post', `/api/trips/${ids[0]}/start`, START);
     await b.login('ana@example.com');
     const conflict = await b.send('post', '/api/account/guest-trips/migrate', { tripIds: ids });
     expect(conflict.status).toBe(409);

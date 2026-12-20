@@ -52,8 +52,8 @@ tripRouter.delete('/trips', ensureSession, async (req, res) => {
   res.json({ deleted: await deleteAllTrips(req.currentSession!) });
 });
 
-// Trip lifecycle (FR-13). Live navigation (CP7) builds on "start".
-for (const action of ['start', 'complete', 'cancel'] as TripAction[]) {
+// Trip lifecycle (FR-13). "start" is live navigation (navigationRoutes.ts).
+for (const action of ['complete', 'cancel'] as TripAction[]) {
   tripRouter.post(`/trips/:id/${action}`, ensureSession, async (req, res) => {
     const id = z.uuid().safeParse(req.params.id);
     if (!id.success) throw new AppError(404, 'not_found', 'Trip not found.');

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   apiDelete,
   apiGet,
   apiPost,
   type HealthResponse,
+  type LatLng,
+  type NavigationView,
   type SessionResponse,
   type Trip,
   type TripSummary,
@@ -16,6 +18,7 @@ import { PrivacyPanel } from './features/account/PrivacyPanel';
 import { AiPlanner } from './features/ai-planner/AiPlanner';
 import { useCurrentLocation } from './features/location/useCurrentLocation';
 import { ManualPlanner, PlanSummary } from './features/manual-planner/ManualPlanner';
+import { NavigationPanel, readFix } from './features/navigation/NavigationPanel';
 import { TripMap } from './features/map/TripMap';
 import { PlannerProvider, usePlanner, visiblePlan } from './features/planning/plannerStore';
 import { formatClock } from './lib/format';
@@ -38,6 +41,14 @@ function AppShell() {
   const [panel, setPanel] = useState<'auth' | 'account' | null>(null);
   const [guestDialog, setGuestDialog] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  // Live navigation (CP7): the server holds the session; this is the latest view of it.
+  const [navigation, setNavigation] = useState<NavigationView | null>(null);
+  const [navResumed, setNavResumed] = useState(false);
+  const [navPosition, setNavPosition] = useState<LatLng | null>(null);
+  const [navStarting, setNavStarting] = useState(false);
+  const [navError, setNavError] = useState<string | null>(null);
+  const [tripEnded, setTripEnded] = useState<string | null>(null);
+  const restoredFor = useRef<string | null>(null);
   const mode = planner.mode;
   const location = useCurrentLocation();
 
@@ -71,6 +82,8 @@ function AppShell() {
   const identityChanged = useCallback(async () => {
     dispatch({ type: 'resetAll' });
     setTrip(null);
+    setNavigation(null);
+    restoredFor.current = null;
     setPanel(null);
     const s = await refreshSession();
     setGuestDialog(s.guestTripsPending);
@@ -109,6 +122,61 @@ function AppShell() {
   async function openTrip(id: string) {
     const r = await apiGet<{ trip: Trip }>(`/trips/${id}`);
     setTrip(r.trip);
+    setTripEnded(null);
+    setNavError(null);
+    if (r.trip.status === 'active') {
+      const n = await apiGet<{ navigation: NavigationView }>(`/trips/${id}/navigation`);
+      setNavigation(n.navigation);
+    } else {
+      setNavigation(null);
+    }
+  }
+
+  // After a reload, an active trip is picked up again from the server (FR-16).
+  useEffect(() => {
+    const active = trips.find((t) => t.status === 'active');
+    if (!active || navigation || restoredFor.current === active.id) return;
+    restoredFor.current = active.id;
+    void openTrip(active.id)
+      .then(() => setNavResumed(true))
+      .catch(() => undefined);
+  }, [trips, navigation]);
+
+  async function startNavigation() {
+    if (!trip) return;
+    setNavStarting(true);
+    setNavError(null);
+    try {
+      const fix = await readFix();
+      const r = await apiPost<{ navigation: NavigationView }>(`/trips/${trip.id}/start`, {
+        location: fix,
+      });
+      setNavigation(r.navigation);
+      setNavResumed(false);
+      setNavPosition({ lat: fix.lat, lng: fix.lng });
+      setTrip({ ...trip, status: 'active' });
+      restoredFor.current = trip.id;
+      refreshTrips();
+    } catch (e) {
+      setNavError(
+        e instanceof ApiError || e instanceof Error ? e.message : 'Navigation could not start.',
+      );
+    } finally {
+      setNavStarting(false);
+    }
+  }
+
+  function navigationEnded(outcome: { status: 'completed' | 'cancelled'; kept: boolean }) {
+    setNavigation(null);
+    setNavPosition(null);
+    setTrip(null);
+    setTripEnded(
+      `Trip ${outcome.status === 'completed' ? 'completed' : 'cancelled'}. ` +
+        (outcome.kept
+          ? 'It is kept in your trip history, without the route or your positions.'
+          : 'It was not kept, as your history setting says, and its route and positions were deleted.'),
+    );
+    refreshTrips();
   }
 
   // Viewing a saved trip leaves the unfinished drafts as they are.
@@ -119,6 +187,7 @@ function AppShell() {
   // A trip was confirmed: its drafts are finished, so the next trip starts empty.
   const saved = (t: Trip) => {
     setTrip(t);
+    setTripEnded(null);
     dispatch({ type: 'resetAll' });
     refreshTrips();
   };
@@ -205,7 +274,20 @@ function AppShell() {
               <PreferencesPanel enabled={session.privacy.savePreferences} />
             </>
           )}
-          {trip ? (
+          {tripEnded && !trip && (
+            <p className="notice" role="status" data-testid="trip-ended">
+              {tripEnded}
+            </p>
+          )}
+          {trip && navigation ? (
+            <NavigationPanel
+              view={navigation}
+              resumed={navResumed}
+              onView={setNavigation}
+              onPosition={setNavPosition}
+              onEnded={navigationEnded}
+            />
+          ) : trip ? (
             <section className="saved">
               <h2>Trip saved</h2>
               <p>
@@ -222,6 +304,26 @@ function AppShell() {
                 </span>
               </p>
               {trip.plan && <PlanSummary plan={trip.plan} />}
+              {trip.status === 'planned' && (
+                <div className="nav-start">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={navStarting}
+                    onClick={() => void startNavigation()}
+                  >
+                    {navStarting ? 'Starting…' : 'Start navigation'}
+                  </button>
+                  <p className="muted small">
+                    The route and arrival time are recalculated from where you are when you start.
+                  </p>
+                </div>
+              )}
+              {navError && (
+                <p className="error" role="alert">
+                  {navError}
+                </p>
+              )}
               <button type="button" className="secondary" onClick={closeTrip}>
                 Back to planning
               </button>
@@ -293,7 +395,7 @@ function AppShell() {
         </aside>
 
         <main className="map-area">
-          <TripMap plan={plan} focus={focus} />
+          <TripMap plan={plan} focus={focus} navigation={navigation} position={navPosition} />
         </main>
       </div>
     </div>

@@ -199,6 +199,21 @@ evidence for each:
 - **Retention:** kept until the user deletes them or the account goes (cascade). Not removed by the
   clean-up job.
 
+## 8b. Live navigation (CP7)
+
+- **Positions:** sent only while the navigation page is open (foreground), about every 15 s.
+  Only the last 3 are stored, for the active trip only; they are deleted when the trip ends
+  (database trigger), with the hourly job as a 24-hour safety net. They are never logged, never
+  sent to the AI, and never returned by the API.
+- **What history keeps:** the trip's own measured distance (a single number), not Google's
+  route, distance or duration (DEC-44).
+- **Google content during navigation:** route lines, names and stop coordinates stay operational
+  in `active_trip_state` and `route_data` and are removed at trip end.
+- **Access:** every navigation endpoint checks ownership like other trip endpoints (`404`
+  otherwise); tests show another session cannot read, update or start someone's trip.
+- **Cost safety:** a reroute is at most once a minute per trip, updates under 5 s apart are
+  ignored, and Routes calls count against the daily cap.
+
 ## 9. Retention clean-up job (NFR-02, CP5)
 
 `server/src/jobs/cleanup.ts` runs at server start and then every hour. It deletes:

@@ -250,10 +250,10 @@ export async function deleteAllTrips(session: CurrentSession): Promise<number> {
 
 // ---------------------------------------------------------------- lifecycle (FR-13)
 
-export type TripAction = 'start' | 'complete' | 'cancel';
+/** Starting is done by live navigation (navigationService.startNavigation), which needs a position. */
+export type TripAction = 'complete' | 'cancel';
 
 const TRANSITIONS: Record<TripAction, { from: string[]; to: string; stamp: string }> = {
-  start: { from: ['planned'], to: 'active', stamp: 'started_at' },
   complete: { from: ['active'], to: 'completed', stamp: 'completed_at' },
   cancel: { from: ['planned', 'active'], to: 'cancelled', stamp: 'cancelled_at' },
 };
@@ -286,12 +286,20 @@ export async function transitionTrip(
       throw new AppError(
         409,
         'invalid_transition',
-        `A ${row.status} trip cannot be ${action === 'start' ? 'started' : action === 'complete' ? 'completed' : 'cancelled'}.`,
+        `A ${row.status} trip cannot be ${action === 'complete' ? 'completed' : 'cancelled'}.`,
       );
     }
     try {
+      // The trip's own measured distance (DEC-44) is copied from the navigation state in
+      // the same statement, before the trip-end trigger deletes that state.
       await client.query(
-        `UPDATE trips SET status = $2, ${rule.stamp} = now(), updated_at = now() WHERE id = $1`,
+        `UPDATE trips SET status = $2, ${rule.stamp} = now(), updated_at = now(),
+                measured_distance_m = (SELECT round(a.measured_distance_m)::int
+                                         FROM active_trip_state a WHERE a.trip_id = $1),
+                distance_quality = (SELECT CASE WHEN a.measurement_gaps > 0 THEN 'incomplete'
+                                                ELSE 'approximate' END
+                                      FROM active_trip_state a WHERE a.trip_id = $1)
+          WHERE id = $1`,
         [tripId, rule.to],
       );
     } catch (err) {

@@ -399,16 +399,50 @@ caller's (it is never revealed whether it exists).
 One explicit action; `?all=true` is required (`400 confirmation_required` otherwise). Removes only
 the caller's trips (their account's, or their guest session's). `{ "deleted": 3 }`.
 
-### `POST /api/trips/:id/start` · `/complete` · `/cancel` — trip lifecycle (FR-13)
+### `POST /api/trips/:id/complete` · `/cancel` — trip lifecycle (FR-13)
 
-Allowed: `planned → active → completed`, and `planned`/`active` → `cancelled`. Anything else:
-`409 invalid_transition`, and the trip is unchanged. A second active trip for the same owner:
-`409 active_trip_exists`. Answer: `{ "trip": {…}, "kept": true|false }`.
+Allowed: `planned → active → completed`, and `planned`/`active` → `cancelled` (starting is live
+navigation, below). Anything else: `409 invalid_transition`, and the trip is unchanged. Answer:
+`{ "trip": {…}, "kept": true|false }`. Ending an active trip stores the trip's own measured
+distance (`measuredDistanceMeters`, `distanceQuality`: `approximate` or `incomplete`, DEC-44).
 
 When a trip ends, the database clears its route data, stop coordinates, Google names and live
 state (migration 002). A trip that is not kept in history (a guest trip, or history OFF) is then
-deleted, and `kept` is `false`; the answer still carries the final summary. Live navigation (CP7)
-builds on `start`.
+deleted, and `kept` is `false`; the answer still carries the final summary.
+
+### Live navigation (CP7, FR-12, FR-16, DEC-30, DEC-45)
+
+No AI is involved. Every answer is `{ "navigation": NavigationView }`. Other people's trips are
+`404`. Coordinates are never logged.
+
+- `POST /api/trips/:id/start` `{ location: { lat, lng, accuracyM } }`: starts navigation from a
+  **planned** trip. The route and ETA are recalculated from this position through the stops in
+  their planned order (one Routes call). The deadline is fixed now: a clock deadline keeps its
+  time; a relative window ("in 40 minutes") and a trip-length limit are counted from this moment
+  and do not move afterwards (DEC-45). `400` without a location; `422 location_inaccurate` if
+  worse than ±100 m; `409 invalid_transition` if not planned; `409 active_trip_exists`; if the
+  route cannot be calculated the trip stays planned (`503`/`429` as for planning).
+- `POST /api/trips/:id/location` `{ lat, lng, accuracyM }`: one update, about every 15 s.
+  - Less precise than ±100 m: not stored and not counted (`notice: "inaccurate"`).
+  - Under 5 s after the previous one: ignored (`"too_soon"`).
+  - Otherwise: the ETA is refreshed; arrival at the next stop (within 75 m) and leaving it
+    (beyond 150 m) are recorded; more than 75 m from the route on **3 updates in a row**
+    triggers a new route from here through the stops still ahead, **in the same order**, at
+    most **once a minute** (`"rerouted"`, `"reroute_waiting"`, `"reroute_failed"`; a failed
+    reroute keeps the current route). Being at a stop never counts as off route.
+  - Only the last 3 positions are kept.
+- `POST /api/trips/:id/stops/:seq/done` · `/skip`: the user's own choice for the stop they are
+  heading to or are at (`409 not_current_stop` otherwise). Skip recalculates the route without it.
+- `GET /api/trips/:id/navigation`: the current view, used to restore navigation after a reload.
+
+`NavigationView`: `{ tripId, startedAt, route {encodedPolyline, distanceMeters, durationSeconds,
+trafficAware, computedAt}, stops [{seq, kind, label, displayName, location, minutes, status}],
+next, eta, remainingDistanceM, remainingDrivingS, remainingStopS, deadline {kind, at, status:
+on_time|at_risk|late, minutes} | null, offRoute {count, needed: 3, thresholdM: 75, distanceM},
+reroutes {count, lastAt}, accuracyM, maxAccuracyM, updateIntervalMs, notice, lastUpdateAt,
+arrivedAtDestination }`. The ETA is an estimate: the route's driving time for the share of the
+route still ahead, plus remaining stop time (for a stop the user is at, what is left of it).
+Arriving at the destination does not end the trip; the user ends it.
 
 ## Accounts
 

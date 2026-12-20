@@ -127,4 +127,6 @@ test('guest trips after sign-in: nothing is selected or moved without the user',
   await move.click();
   await expect(dialog).toBeHidden();
   expect(migrated).toEqual([{ tripIds: ['00000000-0000-4000-8000-000000000001'] }]);
+  // The page may still be refreshing its session; let that request finish quietly.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

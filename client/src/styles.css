@@ -584,3 +584,67 @@ label.check {
 button.danger {
   color: #b42318;
 }
+
+/* ---------------------------------------------------------------- live navigation (CP7) */
+.navigation {
+  border: 1px solid #1a73e8;
+  border-radius: 8px;
+  padding: 0.8rem;
+  margin-bottom: 1rem;
+  background: #fff;
+  display: grid;
+  gap: 0.5rem;
+}
+.navigation h2,
+.navigation h3,
+.navigation p {
+  margin: 0;
+}
+.nav-next {
+  font-size: 1.15rem;
+}
+.nav-figures {
+  display: flex;
+  gap: 1.2rem;
+  margin: 0;
+}
+.nav-figures dt {
+  font-size: 0.8rem;
+  color: #5f6b7a;
+}
+.nav-figures dd {
+  margin: 0;
+  font-weight: 600;
+}
+.nav-actions,
+.nav-start {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.nav-stops {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.deadline--on_time {
+  color: #137333;
+}
+.deadline--at_risk {
+  color: #b06000;
+}
+.deadline--late {
+  color: #b42318;
+}
+.notice--warn {
+  background: #fef7e0;
+}
+.you-are-here {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #1a73e8;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35);
+}

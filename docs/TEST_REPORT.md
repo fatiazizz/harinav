@@ -294,6 +294,25 @@ addresses; they never mix with the owner's accounts and can be identified by tha
 | Not run | Owner's personal UAT of preferences | Owner's step (CP7 review) |
 | Test issue fixed | The first preferences browser spec registered one account per test and hit the register limit (10 per address per hour, working as designed); it now registers one account and signs in per test | — |
 
+### 2026-12-20 — Phase 6 (CP7): live navigation
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated, unit | `test/unit/navigation.test.ts` (22), fixed coordinate sequences on a straight 3 km test route (labelled test data): 70 m on route, 80 m off; one noisy update does not reroute, three in a row do; second reroute within 60 s waits, due at 60 s; ±150 m and invalid accuracy not used; distance along the route; arrival within 75 m; a car park beyond 75 m never counts as off route; leaving beyond 150 m; the destination is never left automatically; ETA from the share of route ahead plus stop time (including what is left of a stop the user is at); relative window and trip-length limit fixed to the actual departure, clock deadline kept; on time / at risk / late; distance measurement and gaps | Passed |
+| Automated, integration (real PostgreSQL, fixture maps, controlled clock) | `test/integration/navigation.test.ts` (17): start recalculates from the user's position through the stops in order; start needs a precise position and a planned trip; a failed route keeps the trip planned; other sessions get 404 for start, view and updates; the ETA refreshes; one noisy update vs three in a row (the reroute request keeps the remaining stops in order); at most one reroute a minute; a failed reroute keeps the route; imprecise and too-frequent updates not used; only 3 positions kept; arrival, stop time in the ETA, leaving, reroute after a stop goes straight to the destination; Skip recalculates without the stop and only the current stop can be skipped; arriving at the destination does not end the trip; restore after a reload returns the same view; ending keeps only the measured distance, deletes route data, positions and live state; a guest's cancelled trip is deleted; a relative window is fixed to the actual departure and does not move after a reroute; a clock deadline stays. `accounts.test.ts` updated: start now needs a position | Passed |
+| Automated, whole suite | `npm test` | **280 passed** (18 files) |
+| Browser, live Google | `e2e/navigation.spec.ts` live journey: plan with a stop, confirm, **Start navigation** (route recalculated), position moved with the browser's geolocation override, the next update shown, page reload restores navigation, **End trip** → guest trip not kept | **Passed** |
+| Browser, mocked API | `e2e/navigation.spec.ts`: an active trip is resumed on load; deadline basis ("counted from when you started"); a reroute notice and an "at risk" deadline after an update; Skip asks for confirmation and then shows the next stop | **Passed** |
+| Browser, whole set (no AI) | accounts (3), preferences (3), planner-state (9), guest-manual-plan (2), search-bias (6), navigation (2) | **25 passed** |
+| Not run | Live AI journeys (CP7 does not change AI planning; last run at CP6, 2 passed). Owner's manual check with Chrome DevTools → Sensors → Location | Owner's step |
+| Test issues fixed | A CP5 browser test ended while the page was still refreshing its session ("Response has been disposed"); it now removes its interceptors at the end. Repeated full runs hit the sign-up limit (10 per address per hour, working as designed); the dev server I started was restarted, which starts a new in-memory window. Daily cost counters are in PostgreSQL and were not touched | — |
+| Log scan | 3,556 dev-server log lines after all CP7 runs | 0 coordinates, 0 user text, 0 keys, 0 emails |
+
+Checked with a DevTools-protocol location override in Chromium: without an accuracy value the
+browser reports "position unavailable"; with one it passes it through. So the accuracy the DevTools
+Sensors panel sends could not be confirmed; if it is worse than ±100 m, updates are shown as "not
+precise enough" and the app says so.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

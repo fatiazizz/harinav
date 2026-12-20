@@ -14,8 +14,10 @@ confirms. Registered users can opt in to trip history and a small set of structu
 > prefilled fallback. **Accounts** (register, sign in, sign out), trip history you can switch on or
 > off and delete, moving guest trips to your account only with your consent, and **saved route
 > preferences** (Capability D: opt-in, visible, editable, deletable). Rate limits and daily cost
-> caps; CI.
-> **Not yet implemented:** live navigation (CP7).
+> caps; CI. **Live navigation** (CP7): start a saved trip; the route and arrival time are
+> recalculated from where you are, the next stop and remaining route are shown, the ETA refreshes
+> about every 15 s, and leaving the route triggers a new route that keeps your remaining stops in
+> order. Ending or cancelling the trip deletes the route and your positions.
 
 | Document | Purpose |
 |---|---|
@@ -115,7 +117,13 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
   them again (saved trips are not affected).
 - Guest trips you do not move to your account when you sign in are deleted with the guest session
   (24 h idle, 7 days at most).
-- Background location tracking is not reliable in a web app (foreground only).
+- Background location tracking is not reliable in a web app: keep the navigation page open
+  (foreground only, DEC-31). There is no voice guidance or turn-by-turn instruction list.
+- To try navigation without driving, use Chrome DevTools → More tools → Sensors → Location to set
+  a position (and, if the panel offers it, an accuracy of ±100 m or better); positions less
+  precise than ±100 m are not used. There is no built-in simulator (DEC-08).
+- The navigation ETA is an estimate from the route's driving time and your stop times; it is
+  not live traffic re-checked on every update.
 - Trip history keeps **what you typed** for each place (plus Google's place ID), not Google's place
   name, because Google's terms do not allow storing names (DEC-44).
 - Rate limits are kept in memory and reset when the server restarts. The daily Google caps are

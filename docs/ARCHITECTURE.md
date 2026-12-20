@@ -285,6 +285,17 @@ Request rate limits are in memory (single server process) and reset on restart; 
 - **Testing:** unit tests with fixed coordinate sequences (labelled test data), integration tests, and manual checks with Chrome DevTools → Sensors → Location. **No simulator UI (DEC-08).**
 - **Limitation:** no reliable tracking while the screen is off or the tab is in the background (DEC-31).
 
+### 9.1 As built (CP7)
+
+- **Planned trip vs navigation session:** the confirmed trip (`trips`, `trip_stops`, `route_data`) is unchanged by navigation, except stop statuses. The session lives in `active_trip_state` (current route, ETA, counters, the fixed deadline and a `progress` JSON of numbers, migration 006) and the last 3 `location_samples`. Both are deleted by the trip-end trigger.
+- **Code:** rules in `server/src/domain/navigation.ts` (pure, unit-tested: off-route counting, reroute timing, arrival and leaving, ETA, deadline status, distance measurement); `modules/navigation/navigationService.ts` (start, update, stop actions, view); client `features/navigation/NavigationPanel.tsx` (`watchPosition`, one POST every 15 s with the latest fix, foreground only) and a navigation layer in `TripMap`.
+- **Start:** one Routes call from the user's fix; Google is called outside the database transaction, then the status change and the state are written in one transaction.
+- **Reroute:** from the latest fix through the stops still `pending`, in order, to the destination, with the trip's route options. A failed reroute keeps the current route and counts as an attempt (no retry within the minute).
+- **Arrival:** within 75 m of the next stop → `arrived` (its remaining stop time counts in the ETA; off-route counting pauses there); beyond 150 m → `completed`. "Done" and "Skip" are explicit user actions; Skip reroutes. The destination is never ended automatically.
+- **Updates:** accuracy worse than ±100 m: not stored or counted; under 5 s apart: ignored. Positions sent only while the page is open.
+- **Restore:** on load the client finds the active trip in `/api/trips` and reads `GET /trips/:id/navigation`.
+- **History:** on complete or cancel, the trip's own measured distance is copied in the same statement, then the database removes the navigation data; trips not kept in history are deleted (CP5 rules).
+
 ## 10. Reliability and failure handling
 
 | Case | Behaviour |
