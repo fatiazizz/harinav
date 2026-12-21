@@ -122,6 +122,23 @@ const SCENARIOS = [
     check: (o: Outcome) =>
       o.status === 'awaiting_confirmation' && o.stops.join(',') === 'gas_station',
   },
+  {
+    // CP8-UAT-01: a place name alone is the destination, from the current location.
+    id: 'uat01_place_only',
+    text: 'avalon mall',
+    check: (o: Outcome) =>
+      o.status === 'awaiting_confirmation' &&
+      o.destination === 'Avalon Mall' &&
+      o.origin === 'current',
+  },
+  {
+    // CP8-UAT-04: one similar-looking result that cannot be routed: never planned, never
+    // claimed as found; the user is asked or told it was not found.
+    id: 'uat04_zorvex_unroutable',
+    text: 'take me to the zorvex',
+    check: (o: Outcome) =>
+      o.status !== 'awaiting_confirmation' && !/corrected|found: continuing/i.test(o.text),
+  },
 ];
 
 interface Outcome {
@@ -133,6 +150,7 @@ interface Outcome {
   feasibility?: string;
   candidates: number;
   text: string;
+  origin?: 'current' | 'place';
 }
 
 const results: Record<string, unknown>[] = [];
@@ -172,6 +190,7 @@ for (const c of CANDIDATES) {
         const p = outcome.plan;
         o.stops = p.agent.proposal.stops.map((x) => x.category);
         o.destination = p.points[p.points.length - 1]!.displayName ?? undefined;
+        o.origin = p.points[0]!.placeId === null ? 'current' : 'place';
         o.userMinutes = p.agent.proposal.stops[0]?.user_minutes ?? null;
         const d = p.agent.deadline;
         o.deadline = d

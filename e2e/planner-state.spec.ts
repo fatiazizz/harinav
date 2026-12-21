@@ -384,3 +384,86 @@ test('the AI plan says which saved preferences it used, in plain words (FR-28, m
     'Preferences used: Tolls allowed — your request for this trip; your saved setting “Avoiding tolls” is unchanged; Avoiding highways (saved preference)',
   );
 });
+
+test.describe('CP8 corrections (mocked API)', () => {
+  test('UAT-05: after reordering stops by hand, the AI plan cannot be started; it can be restored', async ({
+    page,
+  }) => {
+    const calls = await mockApi(page, () => view());
+    await planWithAi(page);
+    await manualTab(page).click();
+    await page.getByRole('button', { name: 'Move stop 2 up' }).click();
+    await expect(page.getByRole('combobox', { name: 'Stop 1' })).toHaveValue('Tim Hortons');
+
+    await aiTab(page).click();
+    await expect(page.getByTestId('ai-superseded')).toBeVisible();
+    // Two different versions of the trip are never both actionable.
+    await expect(page.getByRole('button', { name: 'Start navigation' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save trip for later' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Go to my edited trip' }).click();
+    await expect(page.getByRole('combobox', { name: 'Stop 1' })).toHaveValue('Tim Hortons');
+    await expect(page.getByTestId('needs-replan')).toHaveCount(0); // never planned yet
+
+    await aiTab(page).click();
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Restore the AI plan' }).click();
+    await expect(page.getByTestId('ai-superseded')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Start navigation' })).toBeEnabled();
+    await manualTab(page).click();
+    await expect(page.getByRole('combobox', { name: 'Stop 1' })).toHaveValue('Irving');
+    // Only deterministic changes: no new AI run, nothing saved.
+    expect(calls.aiStarts).toBe(1);
+    expect(calls.saves).toBe(0);
+  });
+
+  test('UAT-07: an AI request limit keeps the request and offers planning by hand', async ({
+    page,
+  }) => {
+    await page.route('https://maps.googleapis.com/**', (r) => r.abort());
+    await page.route('**/api/trips/plan', (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: {
+            code: 'rate_limited',
+            message:
+              "This network has used this hour's AI planning requests. Please try again in about 14 minutes.",
+            limit: 'ai_plan_ip',
+            retryAfterSeconds: 840,
+          },
+        }),
+      }),
+    );
+    await page.goto('/');
+    await page.getByLabel('Trip request').fill(REQUEST);
+    await page.getByRole('button', { name: 'Plan with AI' }).click();
+    await expect(page.getByRole('alert')).toContainText('try again in about 14 minutes');
+    await expect(page.getByLabel('Trip request')).toHaveValue(REQUEST);
+    await page.getByTestId('ai-limited').getByRole('button', { name: 'Plan it myself' }).click();
+    await expect(page.getByRole('combobox', { name: 'Destination' })).toBeVisible();
+  });
+
+  test('UAT-06: arriving right at the deadline is not called "0 min to spare"', async ({
+    page,
+  }) => {
+    await mockApi(page, () =>
+      view({
+        plan: {
+          ...proposal,
+          agent: {
+            ...proposal.agent,
+            feasibility: { status: 'feasible', deadline: proposal.totals.eta, spareMinutes: 0 },
+            deadline: { kind: 'relative', minutes: 30 },
+          },
+        },
+      }),
+    );
+    await planWithAi(page);
+    await expect(
+      page.getByText(/right at your deadline, with less than a minute to spare/),
+    ).toBeVisible();
+    await expect(page.getByText(/0 min to spare/)).toHaveCount(0);
+  });
+});

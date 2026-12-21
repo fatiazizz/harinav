@@ -64,7 +64,9 @@ const baseView = {
     {
       seq: 1,
       kind: 'stop',
-      label: 'coffee',
+      // CP8-UAT-09: what the user typed before picking the suggestion; never shown.
+      label: 'tim hor',
+      labelSource: 'typed',
       displayName: 'Tim Hortons',
       location: { lat: 47.56, lng: -52.71 },
       minutes: 10,
@@ -80,7 +82,14 @@ const baseView = {
       status: 'pending',
     },
   ],
-  next: { seq: 1, label: 'coffee', displayName: 'Tim Hortons', kind: 'stop', status: 'pending' },
+  next: {
+    seq: 1,
+    label: 'tim hor',
+    labelSource: 'typed',
+    displayName: 'Tim Hortons',
+    kind: 'stop',
+    status: 'pending',
+  },
   eta: '2026-12-21T15:20:00.000Z',
   remainingDistanceM: 4200,
   remainingDrivingS: 500,
@@ -151,6 +160,8 @@ test('mocked: an active trip is resumed, and reroutes, deadlines and skips are e
   await page.goto('/');
   await expect(page.getByTestId('nav-resumed')).toBeVisible();
   await expect(page.getByTestId('nav-next')).toContainText('Tim Hortons');
+  await expect(page.getByTestId('nav-next')).not.toContainText('tim hor');
+  await expect(page.getByRole('button', { name: 'Done at Tim Hortons' })).toBeVisible();
 
   // R04: leaving the navigation view does not end it; a banner leads back to it.
   await page
@@ -183,7 +194,7 @@ test('mocked: an active trip is resumed, and reroutes, deadlines and skips are e
     void d.accept();
   });
   await page.getByRole('button', { name: 'Skip this stop' }).click();
-  expect(asked).toContain('Skip coffee?');
+  expect(asked).toContain('Skip Tim Hortons?');
   await expect(page.getByTestId('nav-next')).toContainText('Signal Hill');
   await expect(page.getByTestId('nav-stops').getByRole('listitem')).toHaveCount(1);
   expect(posted).toContain('stops/1/skip');
