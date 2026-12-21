@@ -30,7 +30,7 @@ Official sources (read 2026-12-20):
 - Geocoding API policies, <https://developers.google.com/maps/documentation/geocoding/policies>
 - Routes API policies, <https://developers.google.com/maps/documentation/routes/policies>
 
-Re-check these pages before the final review on 2026-12-22; terms can change.
+Re-checked on **2026-12-21** against the Google Maps Platform Service Specific Terms (last modified 16 Dec 2026): §B.15.3 / §B.20.3 allow latitude/longitude to be cached for at most 30 days; §A.3 allows place IDs to be stored indefinitely; Places names and addresses and Routes polylines, distances and durations are not on the cacheable list. Terms can change; re-check before any later release.
 
 The terms that apply to us are for non-EEA billing addresses.
 
@@ -56,6 +56,16 @@ The terms that apply to us are for non-EEA billing addresses.
 | Trip completed or cancelled | Only `place_id` | None; only one measured distance number and its quality label | **Database triggers (migration 002)** clear route data and stop coordinates and delete live state and samples in the same transaction as the status change; a CHECK refuses route data on ended trips. Tested. |
 | History OFF | Nothing kept | Nothing kept | The trip is deleted when it ends or the session ends (DEC-33) |
 | History deleted by the user | Nothing kept | Nothing kept | Hard delete with cascade (DEC-39) |
+| Saved plan (DEC-55) | Only `place_id` (names are fetched fresh on each view or reuse) | None | CHECK `trips_saved_plan_no_route` (migration 008); saving stores no `display_name` or coordinates |
+
+**Deadlines and GPS: what "never stored" means (CP8 §7).** A deadline and the user's GPS position
+are **never kept in a saved plan or in history**. They do exist **operationally** while a trip is
+being navigated: the deadline fixed at the start is in `active_trip_state.deadline_kind/deadline_at`
+(migration 006), and the last 3 position updates are in `location_samples`; a GPS origin's
+coordinates are in `trip_stops` while the trip is planned or active. All of these are deleted in
+the same transaction as the trip's completion or cancellation (database triggers, migrations
+002/003), with a 24-hour safety net in the clean-up job. Planning workflows keep the request text
+and the deadline the user typed until their session ends.
 
 ### 2.2 Applying this in the manual planner (Phase 1)
 
@@ -70,9 +80,9 @@ The terms that apply to us are for non-EEA billing addresses.
 See ARCHITECTURE §7. Summary:
 - Guest data: 24 h idle / 7 days at most.
 - Trips with history OFF: until the trip ends (or the session ends, for a saved plan).
-- Saved plans (DEC-46): guest → the guest session; history ON → until the user deletes them;
-  history OFF → until sign-out. Never a deadline or the user's GPS position; the route preview is
-  cleared after 30 days.
+- Saved plans (DEC-55, revised at CP8): guest → the guest session; registered → until the user
+  deletes them, whatever the history setting, also after sign-out. Never a deadline, the user's
+  GPS position, or any Google name, address, coordinate or route.
 - Unstarted navigation records (a start that never happened): 24 hours.
 - Saved places (DEC-49): until the user deletes them.
 - Live location and route data: until the trip ends.
@@ -225,15 +235,14 @@ evidence for each:
 
 - **Start vs save (DEC-46).** Starting navigation keeps no reusable plan; history follows DEC-33
   unchanged. Saving is a separate explicit action. The AI's `save_trip` only proposes.
-- **Saved plans hold the minimum.** A plan saved from "my current location" keeps no coordinates
-  and no route (it is recalculated at start); no deadline is kept; Google content in a saved plan
-  (route preview) is operational and cleared after 30 days.
+- **Saved plans hold the minimum.** Since CP8 (DEC-55) a saved plan keeps no route, no Google
+  name, address or coordinates, and no deadline; everything is fetched fresh when it is used.
 - **Saved places (DEC-49).** Only the place ID, which Google allows to be kept, and the user's
   own label. Never inferred: created only by the user. Used only when the user picks or names one.
   The AI sees `place:N = <untrusted_saved_label>Label</untrusted_saved_label>`, marked as
   untrusted user text, and never an address or coordinates. Guests: `401`; other accounts: `404`
   (tested). They work while preference memory is off, because they are explicit data used only on
-  explicit request (owner to confirm at CP8); memory OFF still blocks every automatic use of
+  explicit request (approved by the owner at CP8, DEC-49); memory OFF still blocks every automatic use of
   stored preferences.
 - **Trip names (DEC-51).** User text, 1–60 characters, control characters and `< >` rejected; shown
   as text (React escapes it); deleted with the trip.
@@ -254,9 +263,10 @@ evidence for each:
 - ended trips that are not kept in history (safety net for DEC-33);
 - location samples older than 24 hours (safety net);
 - evaluation events older than 30 days;
-- planned trips that are not saved plans (a navigation start that never happened) after 24 hours;
-- the route preview (`route_data`) of saved plans older than 30 days (the plan's places and labels
-  stay).
+- planned trips that are not saved plans (a navigation start that never happened) after 24 hours.
+
+(The CP7 step that cleared saved plans' route previews after 30 days was removed at CP8: a saved
+plan no longer holds a route at all, DEC-55.)
 
 It never deletes history-ON trips, preferences or the daily usage counters (cost records). Each
 step is a single statement, safe to repeat; the log records counts only. Verified by an
@@ -264,3 +274,33 @@ integration test. On 2026-12-20 the development database had no expired sessions
 run deleted nothing. **Owner's guest trips in the development database** are guest data like any
 other: they are removed when their guest session expires (24 h idle, 7 days at most), as approved
 in DEC-15. Trips kept in an account with history ON are not affected.
+
+## 10. CP8 security and data-lifecycle evidence (2026-12-21)
+
+Each claim below is backed by automated tests that actually ran (server suite: 433 tests in 27 files, all
+passing; mocked browser suite 22/22). "Integration" means Vitest + Supertest against the test
+database with mocked Google and OpenAI.
+
+| Claim | Evidence (test file) |
+|---|---|
+| Cross-account authorization (trips, saved plans, preferences, saved places, navigation) | `accounts.test.ts`, `preferences.test.ts`, `savedPlaces.test.ts`, `navigation.test.ts` ("nobody else can start, follow or update"), `tripPlans.test.ts` |
+| Guest isolation; guests store no preferences or saved places | `accounts.test.ts`, `preferences.test.ts` (401), `savedPlaces.test.ts` |
+| Migration only with consent; saved plans survive migration and logout | `accounts.test.ts` (guest migration, UAT-08 tests) |
+| Session expiry and revocation (logout deletes the session) | `sessionPolicy.test.ts`, `system.test.ts`, `accounts.test.ts`, clean-up test in `agentPlanning.test.ts` |
+| History deletion keeps saved plans and vice versa; trip-name ownership | `accounts.test.ts`, `tripPlans.test.ts` |
+| Independent retention: history OFF keeps no completed trips but keeps saved plans | `accounts.test.ts` (UAT-08) |
+| Memory OFF: no automatic preference use; saved places only on explicit request | `preferences.test.ts`, unit `savedPlaces.test.ts` (§4B: "take me home", home→work, custom alias, unrelated request; no place IDs or coordinates in the model context) |
+| GPS and navigation data deleted at trip end | `navigation.test.ts` ("ending keeps only the measured distance…"), `schema.test.ts` (end-of-trip triggers) |
+| Prompt injection (request text, saved labels, provider text marked untrusted) | `agentOrchestrator`/`agentParts` tests; live evaluation `injection` scenario |
+| Server-side validation of every tool argument and of place relevance/routability | `destinationValidation.test.ts`, `placeMatch.test.ts`, `agentPlanning.test.ts` |
+| Data minimization: saved plans hold no Google content (DB CHECK) | `tripPlans.test.ts`, `planning.test.ts` |
+| Persistent, atomic daily counters that survive restarts and fail closed | `usageGuard.test.ts` (concurrency, restart, fail-closed) |
+| One active trip at a time; explicit confirmation before start or save | `navigation.test.ts`, `tripPlans.test.ts`, e2e `cp7-review.spec.ts` |
+| Failure recovery (unroutable place keeps the draft; failed reroute keeps the route) | `destinationValidation.test.ts`, `navigation.test.ts` |
+| Rate-limit answers do not block account operations | 429 tests in `planning.test.ts`, `accounts.test.ts` and `agentPlanning.test.ts` |
+
+**Log scan (2026-12-21).** The development server log for this CP8 session (about 4,000 lines)
+was searched for coordinates, email addresses, API keys, bearer tokens, passwords, request text and
+saved-place labels: **none found**. Request logs contain only method, path without query string,
+status, duration and opaque IDs. The default logger also records the machine's host name; the log
+is local and never committed.

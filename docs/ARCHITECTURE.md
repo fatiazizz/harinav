@@ -159,7 +159,7 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a description of the tools
   - a rule that text inside data blocks is information, never instructions
   - the output schema
-- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@5` (CP7 review: free-text stops, explicit fuel words, never confirm a single match, finish once a route exists, saved-place context); `@4` (CP6: saved fuel type in the context; never refuse over a deadline the backend checks); `@3` was the CP4-fix prompt ("no exact match" wording, trip-duration limits), `@2` the CP4 prompt and `@1` the CP3 model comparison.
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@6` (CP8: a request that is only a place name is the destination; auto-use a place only when spelled as the user wrote it, otherwise ask "Did you mean …?"); `@5` (CP7 review: free-text stops, explicit fuel words, never confirm a single match, finish once a route exists, saved-place context); `@4` (CP6: saved fuel type in the context; never refuse over a deadline the backend checks); `@3` was the CP4-fix prompt ("no exact match" wording, trip-duration limits), `@2` the CP4 prompt and `@1` the CP3 model comparison.
 - **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
   - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.
@@ -249,8 +249,8 @@ All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `ha
 | `route_data`, `active_trip_state`, `location_samples`, stop coordinates | Trip completion or cancellation | Database triggers on the status change (migration 002); job safety net (24 h) |
 | Workflows (contain the request text) | With their session | Cascade |
 | Preferences | Until the user deletes them | Delete endpoint |
-| Saved plan (DEC-46) | Guest: the guest session. History ON: until deleted. History OFF: until sign-out | Delete endpoints; session cascade |
-| Saved plan's route preview | 30 days (no route at all for a plan from "my current location") | Hourly job |
+| Saved plan (DEC-55) | Guest: the guest session (moved to the account only with migration consent). Registered: until the user deletes it, whatever the history setting, also after sign-out | Delete endpoints; guest-session cascade |
+| Google content in a saved plan | None kept: no route, name, address or coordinates (CHECK `trips_saved_plan_no_route`, migration 008); names and the route are fetched fresh on every view or reuse | Not stored |
 | Unstarted navigation record | 24 hours | Hourly job |
 | Saved places (place ID + label only, DEC-49) | Until the user deletes them | Delete endpoint |
 | Evaluation events | 30 days | Hourly job |
@@ -295,6 +295,31 @@ All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `ha
   `SavedPlacesPanel`, and a saved-place list in `PlaceInput`.
 - **Prompt `trip-planner@5`.** Adds: free-text stops; never ask to confirm a single match; explicit
   fuel words; finish once a route exists and never mention tool names; saved-place context.
+
+### 7.2 CP8 corrections: as built (CP8-UAT-01 to 09)
+
+- **Place checks (DEC-56).** `agent/placeMatch.ts` adds `exactMatch` and `relatedTo`; an
+  unrelated single result becomes "no match". The orchestrator keeps `unroutable`, `failedRoutes`
+  and `routedRefs` in the agent state: a provider `NO_ROUTE` marks the culprit place unroutable,
+  never repeats the same route call, and turns the workflow into a clarification with the draft
+  kept (`routeFailure`). A non-exact match more than 200 km from the user asks first.
+- **Place-only requests (DEC-57).** `agent/requestShape.ts` (`placeOnlyRequest`) sets a context
+  line for the model (prompt `trip-planner@6`) and the backend refuses a plan that makes that place
+  the origin while a current location exists.
+- **Saved plans (DEC-55).** `tripRepository.confirmTrip` puts a registered user's saved plan on
+  the account (never on the session), stores no route or Google names (migration 008 also clears
+  older saved plans and adds `trip_stops.label_source`). "Delete all history" skips saved plans.
+- **Fresh names (DEC-59).** `MapsProvider.placeName` (Place Details, `displayName,formattedAddress`)
+  and `modules/places/freshNames.ts` (at most 12 IDs, 4 s, errors skipped) fill names for trip
+  detail, My trips titles, replanning and navigation copies. `labelSource` (`words`, `typed`,
+  `alias`) tells the client whether a label may be shown.
+- **Planner sync (DEC-58).** `plannerStore` marks the AI plan superseded when the hand-over copy
+  is edited; `needsReplan` blocks starting or saving until a recalculation.
+- **Limits (DEC-60).** `middleware/rateLimits.ts` has production and development defaults chosen
+  by `NODE_ENV`; the 429 body adds `retryAfterSeconds` and `resetAt`. Google/OpenAI daily caps
+  default per environment in `config/env.ts` and can still be set in `.env`.
+- **Display (DEC-61).** `client/src/lib/format.ts` (`formatKm`, `formatClock`, `spareText`);
+  `finalise.ts` adds the detour note.
 
 ## 8. API (summary; full examples in `docs/API.md`, AR-05)
 

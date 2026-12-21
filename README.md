@@ -120,13 +120,18 @@ Location, and pick or type a position.
 | File | Variable | Purpose |
 |---|---|---|
 | `server/.env` | `DB_*` | Local PostgreSQL connection; app role and migrator role |
-| `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key (Places API (New), Geocoding, Routes only) |
+| `server/.env` | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key. HariNav calls only Places API (New) and Routes API (no Geocoding API calls) |
 | `server/.env` | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI project key and model name (default `gpt-5.4-mini`, see docs/MODEL_SELECTION.md) |
-| `server/.env` | `OPENAI_DAILY_CAP_REQUESTS` | Daily cap on OpenAI requests (agent turns), default 300 |
+| `server/.env` | `OPENAI_DAILY_CAP_REQUESTS` | Daily cap on OpenAI requests (agent turns). Empty = default: 300 in production, 600 in development |
 | `server/.env` | `FAULT_INJECT` | Development/test only: make one agent tool fail, e.g. `compute_route:once` (refused in production) |
-| `server/.env` | `MAPS_DAILY_CAP_*` | Daily caps on paid Google calls per category (docs/API.md) |
+| `server/.env` | `MAPS_DAILY_CAP_*` | Daily caps on paid Google calls per category. Empty = default (production / development): Text Search 60 / 1000, Autocomplete 400 / 2000, Place Details 150 / 1000, Routes 150 / 1000 (docs/API.md) |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_MAP_ID` | Optional map ID; defaults to Google's demo ID |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
+
+The daily caps count **UTC days** (they reset at 00:00 UTC, which is 20:30 in Newfoundland
+standard time). They are persistent PostgreSQL counters, updated atomically, kept across restarts,
+and a cap that cannot be checked refuses the call (fails closed). The per-hour request limits
+(per session and per IP) are in memory and also differ by `NODE_ENV` (docs/API.md "Rate limits").
 
 Full list with comments: [server/.env.example](server/.env.example),
 [client/.env.local.example](client/.env.local.example). Never commit real values.
@@ -149,6 +154,12 @@ Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 CI runs formatting, type checks and tests on every push (`.github/workflows/ci.yml`).
 
+**What needs real credentials:** `npm test`, `npm run typecheck`, CI and the mocked browser specs
+(`planner-state`, `cp7-review`, the mocked `navigation` test) need no API keys. `npm run test:live`
+and the other browser specs need a real Google server key and browser key; `ai-plan.spec.ts` and
+the model comparison also need an OpenAI key. A fresh clone without keys installs, migrates,
+builds, passes `npm test` and starts; planning then answers `503 maps_not_configured`.
+
 ## Known limitations
 
 - Accounts are active immediately after registration: email addresses are not verified, and there
@@ -159,8 +170,10 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
   During navigation a new route after leaving the route is Google's recommended one.
 - Saved places are for signed-in users only. "Home" and "work" in an AI request are recognised
   from fixed phrases ("take me home", "to work"); other wording may not be.
-- A saved plan from "my current location" keeps no position or route; it is planned again when you
-  start it. Saved plans do not keep an arrival time.
+- A saved plan keeps only places (Google place IDs and your labels), stop types and minutes, route
+  options and its name: no route, Google names, addresses or position. For a signed-in user it is kept until
+  they delete it, also after signing out and with history OFF; its route is planned again when you start it.
+  Saved plans do not keep an arrival time.
 - Guest trips you do not move to your account when you sign in are deleted with the guest session
   (24 h idle, 7 days at most).
 - Background location tracking is not reliable in a web app: keep the navigation page open
@@ -170,10 +183,13 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
   precise than ±100 m are not used. There is no built-in simulator (DEC-08).
 - The navigation ETA is an estimate from the route's driving time and your stop times; it is
   not live traffic re-checked on every update.
-- Trip history keeps **what you typed** for each place (plus Google's place ID), not Google's place
-  name, because Google's terms do not allow storing names (DEC-44).
-- Rate limits are kept in memory and reset when the server restarts. The daily Google caps are
-  stored in PostgreSQL and do not reset (docs/API.md "Cost controls").
+- Trip history and saved plans store Google's place ID and your label, not Google's place name,
+  because Google's terms do not allow storing names (DEC-44, DEC-55). Names are fetched fresh from
+  Google when a trip is shown; if that lookup fails, your own label is shown.
+- Per-hour request limits are kept in memory and reset when the server restarts. The daily Google
+  and OpenAI caps are stored in PostgreSQL and do not reset (docs/API.md "Cost controls").
+- When the stops of a plan are a long way off the direct line, the plan says how much driving
+  they add; HariNav does not reorder stops to shorten the trip.
 - The origin marker shows your exact position; the route line starts at the nearest road.
 - Changing the planner form clears the calculated route; plan again before confirming.
 - Live-provider and browser tests are not run in CI because they need real API keys.

@@ -20,7 +20,7 @@ Status values: **Verified** (automated tests and, where it matters, live checks 
 | History, deletion | FR-14, FR-15, DEC-33, DEC-44 | `tripRepository`, migration 002 | `accounts`, `schema`, TC-17 | Verified |
 | Schema incl. evaluation events | AR-01, §4 | `server/src/db/migrations` | `schema` (13) | Verified |
 | API documentation | AR-05 | `docs/API.md` | — | Done |
-| AI layer: adapter, prompt versions, validation, timeout/fallback | AR-02, AR-03, FR-17–FR-21, FR-24 | `agent/modelAdapter.ts`, `prompts/tripPlanner.v5.ts`, `budget.ts` | `agentOrchestrator` (51), `agentParts`, `agentPlanning` (26), TC-09 | Verified |
+| AI layer: adapter, prompt versions, validation, timeout/fallback | AR-02, AR-03, FR-17–FR-21, FR-24 | `agent/modelAdapter.ts`, `prompts/tripPlanner.v6.ts`, `budget.ts` | `agentOrchestrator` (51), `agentParts`, `agentPlanning` (26), TC-09 | Verified |
 | Reliability: idempotency, retries, degradation, rate limits | AR-07, FR-23, FR-34 | `confirmTrip`, `/trips/navigate`, `usageGuard`, rate limits | `tripPlans`, `usageGuard`, `agentPlanning` daily limits | Verified |
 | Privacy: minimal location, retention, secrets, deletion | AR-08, DEC-38 | SECURITY_PRIVACY, `jobs/cleanup.ts` | `accounts` clean-up, log scans | Verified |
 | Testing: unit, integration, end-to-end | AR-06, AR-14 | `server/test`, `e2e`, CI | 404 server tests; browser suites; CI green | Verified |
@@ -80,6 +80,21 @@ Status values: **Verified** (automated tests and, where it matters, live checks 
 | DL-06 security and privacy note | SECURITY_PRIVACY.md | Done |
 | DL-07 environment variables | `.env.example` files, README | Done |
 | AR-11 design notes for B, C, E–J | REMAINING_CAPABILITIES.md | Done |
+
+## CP8 final corrections (owner UAT, 2026-12-21)
+
+| Item | Requirement | Implementation | Evidence | Status |
+|---|---|---|---|---|
+| CP8-UAT-01 place-only request | FR-44, DEC-57 | `agent/requestShape.ts`, `prompts/tripPlanner.v6.ts`, orchestrator `place_is_destination` | `destinationValidation`; eval `uat01_place_only` 2/2 | Verified; owner check |
+| CP8-UAT-02 | — | Withdrawn by the owner | — | Withdrawn |
+| CP8-UAT-03 durations | FR-48, DEC-61 | Investigation; detour note in `agent/finalise.ts` | Live Google reproduction (TEST_REPORT); `destinationValidation` | Investigated |
+| CP8-UAT-04 relevance/routability | FR-43, DEC-56 | `agent/placeMatch.ts` (`exactMatch`, `relatedTo`), orchestrator `routeFailure`, `failedRoutes`, `unroutable` | `destinationValidation` (7 cases), `placeMatch`; eval `uat04_zorvex_unroutable` 2/2 | Verified; owner check |
+| CP8-UAT-05 planner sync | FR-45, DEC-58 | `client/src/features/planning/plannerStore.tsx` (`aiSuperseded`, `needsReplan`), `AiPlanner.tsx` | browser `planner-state` (mocked) | Verified (mocked); owner check |
+| CP8-UAT-06 display | FR-48, DEC-61 | `client/src/lib/format.ts` | browser `planner-state` (mocked) | Verified (mocked); owner check |
+| CP8-UAT-07 limits | FR-47, DEC-60 | `middleware/rateLimits.ts`, `config/env.ts`, `AiPlanner.tsx` | `agentPlanning` (3), `usageGuard`; browser mocked 429 | Verified; owner check |
+| CP8-UAT-08 saved-plan retention | FR-36 (revised), DEC-55 | `tripRepository.confirmTrip`, `deleteAllTrips`, `guestMigration`, migration 008 | `accounts` UAT-08, `tripPlans`, `planning` | Verified; owner check |
+| CP8-UAT-09 names | FR-46, DEC-59 | `modules/places/freshNames.ts`, `MapsProvider.placeName`, `labelSource`, `NavigationPanel.tsx` | `tripPlans`, `planning`; browser `navigation` | Verified; owner check |
+| §4B saved places, memory OFF | DEC-49 | `agent/savedPlaceAliases.ts` | unit `savedPlaces` (17) | Verified |
 
 ## Not built (deferred, REQUIREMENTS §7)
 

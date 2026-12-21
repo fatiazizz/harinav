@@ -392,6 +392,60 @@ precise enough" and the app says so.
 | LF-02 | Live finding | Typo refusal (see R10) | — | — | Fixed |
 | LF-03 | Live finding | Google returned "Avalon Mall" and the "Avalon Mall" bus stop 81 m apart; the new check asked "Which Avalon Mall?" | Same-site and transit twins are one place, before the model sees them | `placeMatch` twins (3); `destinationChecks`; fixture includes the bus stop; live browser 2/2 | Fixed |
 
+### 2026-12-21 — CP8 final corrections (owner UAT CP8-UAT-01 to 09)
+
+The owner's manual UAT passed R01, R02, R03, R04, R09, R10, E01–E04 (apart from the items below)
+and graceful handling when no location is available. CP8-UAT-02 was **withdrawn** by the owner.
+
+| Kind | What ran | Result |
+|---|---|---|
+| Automated, whole server suite | `npm test` (real PostgreSQL, fake/fixture providers). New: `destinationValidation` (UAT-04 seven cases: single unrelated, single unroutable, no results, several weak, several ambiguous, typo, strong unique; route not repeated; draft kept; UAT-01 place-only; detour note; missing destination), UAT-08 saved-plan retention in `accounts`, saved plans without Google content in `tripPlans`/`planning`, 429 wording and environment limits in `agentPlanning`, §4B saved places with memory OFF in unit `savedPlaces` | **433 passed** (27 files) |
+| Type check, formatting | `npm run typecheck` (server, client), Prettier | Clean |
+| CI (GitHub Actions) | Every CP8 push (7bcefd7, d920161, 5141aa2, 8847a90, 5e06a3e) | **Passed** |
+| Browser, mocked API (no OpenAI/Google) | `planner-state` (UAT-05 superseded AI plan and explicit restore; UAT-07 mocked 429 keeps the request and offers the manual planner; UAT-06 formats), `navigation` (UAT-09: no "tim hor", "Done at Tim Hortons", "Skip Tim Hortons?"), `cp7-review`, `accounts` locators | **22/22 passed** |
+| AI evaluation, live OpenAI + fixture maps | Prompt `trip-planner@6`: `uat01_place_only`, `uat04_zorvex_unroutable`, `r01_*`, `r11`, `no_exact_match`, `r10`, `r03` ×2, `multi_stop`, `injection` | **20/20**; paraphrased examples `assessment_conflict` 3/3 and `r01_mall_gas` 3/3 after the "missing destination" rule (before: 1/2, then 2/3); about USD 0.05 in total |
+| Live Google (UAT-03 investigation) | 3 Text Search + 5 Routes calls from a synthetic start point (public places only) | See CP8-UAT-03 below |
+| Browser, whole set (after all CP8 changes) | `npx playwright test`: 36 tests. Mocked API: planner-state 12, cp7-review 6, navigation 1. Live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation live journey 1. Live OpenAI + Google: ai-plan 2 | **36 passed** |
+| Clean install | Fresh clone of 5141aa2 with **isolated** databases and roles (`harinav_ci_*`, random passwords, port 3101, no API keys): `npm install`, `db:setup` (migrations 001–008), typecheck, build, `npm test`, `node dist/server.js` + smoke (health, session, trips, manual plan → `503 maps_not_configured`) | **Passed** (428 tests at that commit); isolated databases, roles and clone removed afterwards; the owner's databases untouched |
+| Log scan | About 4,000 dev-server log lines of this cycle | 0 coordinates, 0 emails, 0 keys/tokens, 0 request text, 0 saved labels |
+| Not run | Real driving (DEC-08: never claimed). Owner's targeted manual checklist (CP8_REVIEW §4) | Owner's step |
+
+**Which tests need real credentials.** `npm test`, the mocked browser specs (`planner-state`,
+`cp7-review`, mocked `navigation`) and CI need **none**. Real Google: `npm run test:live -w server`,
+the browser specs `guest-manual-plan`, `accounts`, `preferences`, `search-bias` and the live
+`navigation` journey. Real OpenAI + Google: `ai-plan.spec.ts`. Real OpenAI with fixture maps:
+`cd server && npx tsx eval/compareModels.ts`.
+
+### CP8 register
+
+| ID | Severity | Root cause (evidence) | Resolution | Regression tests | Status |
+|---|---|---|---|---|---|
+| CP8-UAT-01 | High | A request that was only a place name had no shape rule; the model sometimes made it the origin | Place-only detection (`requestShape.ts`), prompt `@6` context line, backend refuses that place as origin while a location exists; asks for a start without location (DEC-57) | `destinationValidation` UAT-01; eval `uat01_place_only` | Fixed |
+| CP8-UAT-02 | — | — | Withdrawn by the owner | — | **Withdrawn** |
+| CP8-UAT-03 | Medium (investigation) | Evidence: provider durations are summed per leg and stop time added separately (correct). A live reproduction showed the extra time comes from a stop that is off the direct line (8.9 km / 31 min vs 3.1 km / 12 min direct; a closer gas station gave 3.4 km / 14 min). `avoidHighways` made no difference. The owner's exact trip cannot be reproduced: the workflow was deleted by retention and the start point was never stored | No estimate changed; a plan now says when the stops add a large detour compared with going straight there (DEC-61) | `destinationValidation` detour note | Investigated; disclosure added |
+| CP8-UAT-04 | High | `evaluation_events`: two `compute_route` `invalid_request` failures (Google `NO_ROUTE`) 2 s apart, then a generic failure. The unrelated single result had been accepted and the failed route repeated | Relevance (`exactMatch`/`relatedTo`) and routability checks, no repeated route call, "found but no driving route" question with the draft kept, same rules for all places (DEC-56) | `destinationValidation` (7 cases + sequence); `placeMatch`; eval `uat04_zorvex_unroutable` | Fixed |
+| CP8-UAT-05 | High | The AI tab kept showing its own plan after the hand-over copy was edited | Superseded notice, explicit restore with confirmation, recalculation required (DEC-58) | browser `planner-state` CP8 | Fixed |
+| CP8-UAT-06 | Low | Distances rounded differently in two places; "0 min to spare" wording; time without date | `formatKm`, `spareText`, `formatClock` (DEC-61) | browser `planner-state` CP8 | Fixed |
+| CP8-UAT-07 | Medium | Dev log: 30 AI runs from 15:11 to 15:56, the 31st refused: the in-memory `ai_plan_ip` limit (30 per IP per hour), not Google and not a daily cap | Message names the limit and retry time, keeps the request, offers the manual planner; approved development limits (DEC-60) | `agentPlanning` (3); browser `planner-state` mocked 429 | Fixed |
+| CP8-UAT-08 | High | With history OFF a saved plan was attached to the session, so logout's cascade deleted it | Saved plans belong to the account; delete-all skips them; Google content no longer stored (DEC-55, migration 008) | `accounts` UAT-08, `tripPlans`, `planning` | Fixed |
+| CP8-UAT-09 | Medium-High | The typed text was used as the name when no Google name was stored | `labelSource`, fresh names by place ID, alias shown next to the name (DEC-59) | `tripPlans`, `planning`; browser `navigation` | Fixed |
+
+**CP8 §4 verification.**
+- **A. Alternative routes in navigation:** `routeOptions.test.ts` "navigation follows the chosen
+  route through its via point; avoid options stay applied" (integration); reroutes during
+  navigation use Google's default route and the app says so (DEC-50).
+- **B. Saved places with memory OFF:** unit `savedPlaces.test.ts` (17): "take me home", "from home
+  to work", a custom favourite, and an unrelated request (no saved labels in the context); the model
+  context never contains place IDs, coordinates or addresses.
+- **C. Preference overrides:** `preferenceResolver` (11), `fuelWords`, integration `preferences`
+  ("this request wins for this trip only; the saved value is unchanged"), eval `r03` (gas over a
+  saved EV type).
+- **D. Navigation coverage:** unit `navigation.test.ts` (22: off-route, reroute rate, arrival,
+  ETA, deadlines, distance measurement), integration `navigation.test.ts` (17: start, follow,
+  reroute, skip, end, cleanup, ownership), browser mocked and live journeys with DevTools-style
+  location overrides. No custom GPS simulator, no background navigation, no voice guidance. **No
+  real driving was done.**
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

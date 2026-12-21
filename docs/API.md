@@ -60,6 +60,23 @@ they are built. Summary of the full design: ARCHITECTURE §8. Requirement AR-05.
 | `POST /api/auth/login` | — | 30 / hour |
 | `POST /api/auth/register` | — | 10 / hour |
 
+These are the **production** defaults (also used by the tests). With `NODE_ENV=development` the
+approved development values apply (DEC-60): autocomplete 1000 / 2000, route planning 200 / 400,
+AI planning 120 per IP per hour, 150 per guest session and 300 per account per day, register 30;
+login is unchanged. These per-hour and per-day request limits are kept **in memory** (they restart
+with the server); the Google and OpenAI daily caps (below) are **persistent** PostgreSQL counters.
+
+A `429` body names the limit and when to retry:
+
+```json
+{ "error": { "code": "rate_limited", "limit": "ai_plan_ip",
+  "message": "This network has used this hour's AI planning requests. Please try again in about 12 minutes.",
+  "retryAfterSeconds": 720, "resetAt": "2026-12-21T19:56:40.000Z" } }
+```
+
+Standard `RateLimit` headers (IETF draft-8) are also sent. An AI limit never blocks session, sign-in, My trips or the
+manual planner.
+
 Also: one AI planning run at a time per session (`409 planning_in_progress`).
 
 ## Cost controls (Google Maps Platform)
@@ -388,9 +405,12 @@ route or the user's position**; its route is recalculated when it is started.
 no longer waiting for confirmation; `409 deadline_conflict` if an AI plan still misses the user's
 arrival time (the user must pick an option first, FR-22).
 
-Where a saved plan is kept: guest → the guest session; registered user with history ON → until
-they delete it; registered user with history OFF → until the session ends (DEC-33). Its route
-preview is cleared after 30 days.
+Where a saved plan is kept (DEC-55): guest → the guest session (moved to the account only with
+migration consent); registered user → until they delete it, whatever the history setting, also
+after sign-out. A saved plan stores place IDs, the user's labels (`labelSource`: `words`,
+`typed` or `alias`), stop types and minutes, route options and the name: **no route, no Google
+names, addresses or coordinates**. The response's `displayName` is therefore `null`; names and
+the route are fetched fresh when the plan is shown, replanned or started.
 
 ### `GET /api/trips`
 
@@ -427,7 +447,11 @@ user had set them. Nothing is planned; the client fills its manual planner with 
   "plan": { "…": "the plan above, only while the trip is planned or active" } } }
 ```
 
-After a trip ends, `plan` is `null`, `displayName` is `null`, and history shows the user's labels
+`displayName` is fetched fresh from Google by place ID for display (DEC-59) and is not stored for
+saved plans or history; each stop also has `labelSource`. A typed search fragment is never used
+as the title. A saved plan has no stored route, so its `plan` is `null`.
+
+After a trip ends, `plan` is `null`, and history shows the user's labels
 plus `measuredDistanceMeters` with `distanceQuality` = `approximate` or `incomplete` (DEC-44).
 
 ### `DELETE /api/trips/:id` — delete one trip (FR-15, DEC-39)
@@ -438,7 +462,8 @@ caller's (it is never revealed whether it exists).
 ### `DELETE /api/trips?all=true` — delete all of the caller's trips
 
 One explicit action; `?all=true` is required (`400 confirmation_required` otherwise). Removes only
-the caller's trips (their account's, or their guest session's). `{ "deleted": 3 }`.
+the caller's trip **history** (their account's, or their guest session's); saved plans are not
+affected (DEC-55) and are deleted one at a time. `{ "deleted": 3 }`.
 
 ### `POST /api/trips/:id/complete` · `/cancel` — trip lifecycle (FR-13)
 

@@ -91,6 +91,20 @@ R-items are required corrections (M). E-items are owner-approved enhancements (T
 | FR-41 Saved places (E03) | T | As DEC-49. | A signed-in user saves Home, Work and a favourite; picks one in any place field; "take me home" in an AI request uses Home; Home not saved → a question; guests cannot save places (401); another user's place → 404; only the place ID and label are stored. | Owner CP7 review; A-Cap D (remembered destinations) |
 | FR-42 Trip names (E04) | T | As DEC-51. | A name set when saving, or by renaming, is shown in My trips; invalid names (over 60 characters, control characters, < >) are rejected; renaming changes nothing else. | Owner CP7 review |
 
+### 3.6a CP8 final corrections (owner UAT, 2026-12-21; all M)
+
+CP8-UAT-02 was withdrawn by the owner and needs no requirement. CP8-UAT-03 was an investigation; its outcome is the detour note in FR-48.
+
+| ID | Tier | Requirement | Acceptance criteria | Basis |
+|---|---|---|---|---|
+| FR-36 (revised) | M | Saved-plan retention follows DEC-55. | A saved plan survives sign-out with history OFF, keeps its name, holds no Google content; deleting history keeps saved plans; ending navigation keeps the saved plan. | CP8-UAT-08 |
+| FR-43 Relevant, routable places (UAT-04) | M | As DEC-56, for origin, stops and destination. | Single unrelated result → no match; single unroutable result → "found but no driving route", no repeated route call, draft kept; no results → "couldn't find"; several weak → suggestions only; several ambiguous → question; typo → "Did you mean"; strong unique → used. | CP8-UAT-04 |
+| FR-44 Place-only request (UAT-01) | M | As DEC-57. | "<place name>" alone → destination from the current location; without location → asks for the start; "from X to Y" unchanged; "home" alone → saved Home. | CP8-UAT-01 |
+| FR-45 Planner hand-over sync (UAT-05) | M | As DEC-58. | After manual edits the AI tab shows "superseded" with no start/save; restoring the AI plan needs confirmation; an edited plan must be recalculated. | CP8-UAT-05 |
+| FR-46 Place names (UAT-09) | M | As DEC-59. | No typed fragment appears as a name in planner, My trips or navigation ("Done at", "Skip"); names come fresh from place IDs. | CP8-UAT-09 |
+| FR-47 Limit messages and environment limits (UAT-07) | M | As DEC-60. | A 429 names the limit and the retry time; the draft is kept; the manual planner is offered; session, sign-in and My trips still work. | CP8-UAT-07, CP8 §5 |
+| FR-48 Precise display (UAT-06, UAT-03) | M | As DEC-61. | "10.4 km" consistently; no "0 min to spare"; another day's time shows its date; a large detour is explained. | CP8-UAT-06, CP8-UAT-03 |
+
 ### 3.7 Security, reliability and transparency (all M)
 
 | ID | Requirement | Acceptance criteria | Basis |

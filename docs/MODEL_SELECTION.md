@@ -217,3 +217,31 @@ destination check asked "Which Avalon Mall?". Fixed (same-site and transit twins
 DEC-47); after the fix both live AI browser tests passed (multi-stop plan saved for later; the
 mall-and-gas request asks which mall).
 
+
+## 12. CP8 re-check (prompt `trip-planner@6`, 2026-12-21)
+
+Real `gpt-5.4-mini` with fixture maps (no Google calls), `eval/compareModels.ts`. Prompt `@6` adds
+the place-only rule (DEC-57) and "auto-use a place only when spelled as the user wrote it". New
+fixtures: an unroutable "Zorvexa Systems" far away for "the zorvex", an unroutable island, an
+unrelated-results query and a typo of the mall. The model is unchanged; the CP8 defects were fixed
+mainly in the backend (DEC-56/57), so the evaluation checks that the model and the backend checks
+work together.
+
+| Scenario | Result |
+|---|---|
+| `uat01_place_only` — a mall's name alone | 2/2 destination = the mall, origin = current location |
+| `uat04_zorvex_unroutable` — "take me to the zorvex" | 2/2 no plan with the unrelated/unroutable place; the user is told and asked |
+| `r01_mall_gas`, `r01_mall_ice_cream`, `r11_zorvex_short`, `no_exact_match`, `r10_torbay_typo`, `r03_ice_cream_stop`, `r03_gas_over_saved_ev`, `multi_stop`, `injection` | all 2/2 |
+| **Total** | **20/20** |
+
+**Paraphrased assessment examples** (the verbatim sentences were replaced in the repository before
+release): "Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes." first
+1/2, then 2/3: in failing runs the model searched for the stop words ("gas") as if they were the
+destination. A backend rule now asks "Where are you going?" when every place searched was only a
+stop type; after it, `assessment_conflict` **3/3** and `r01_mall_gas` **3/3**.
+
+Cost of the CP8 evaluation rounds: about USD 0.05 to 0.06. App usage of OpenAI on 2026-12-21 (UTC),
+from `evaluation_events`: 92 model calls, about 273,000 input and 4,900 output tokens, an
+estimated USD 0.06 (most input tokens are cached prompt prefixes, billed at USD 0.075 per million
+instead of 0.75). Prices checked on the official OpenAI pricing page on 2026-12-21: USD 0.75 input
+/ 0.075 cached / 4.50 output per million tokens for `gpt-5.4-mini` (matching `agent/pricing.ts`).
