@@ -44,6 +44,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: No private or confidential files
+        run: bash scripts/check-public-files.sh
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version

@@ -4,6 +4,7 @@
 Each entry records what was actually run, when, and the result. Mocked tests and live-provider
 tests are reported separately: mocked tests prove our own logic, only live tests prove that the
 real Google or OpenAI integration works.
+Costs are estimates from provider list prices in US dollars (USD), not verified billed charges.
 
 ## How to run
 
@@ -369,7 +370,7 @@ precise enough" and the app says so.
 | Clean install | Fresh clone of the pushed repository → `npm ci` → typecheck → build → `npm test` (existing local databases; `db:setup`/`db:migrate` not re-run, to leave the existing roles untouched) | **Passed** (404 tests) |
 | CI | GitHub Actions on d9f90b1 | **Passed** |
 | Log scan | 2,332 dev-server log lines covering all CP7-review runs | 0 coordinates, 0 request text, 0 keys, 0 emails, 0 saved labels |
-| Repository scan | Tracked files and full history: no `.env`, PDF, Word, `PROJECT_REQUIREMENTS.md`, test results or dumps; no key patterns or the owner's email | **Clean** (repository still private) |
+| Repository scan | Tracked files and full history: no `.env`, PDF, Word, private requirements drafts, test results or dumps; no key patterns or the owner's email | **Clean** (repository still private) |
 | Usage on 2026-12-21 (UTC) after all runs | Routes 13, Text Search 16, Autocomplete 12, Place Details 2, OpenAI 24 requests (USD 0.02 in the app) + evaluation runs (about USD 0.05, outside the app counters) | Far below the daily caps |
 
 ### CP7 review register
@@ -408,7 +409,7 @@ and graceful handling when no location is available. CP8-UAT-02 was **withdrawn*
 | Browser, whole set (after all CP8 changes) | `npx playwright test`: 36 tests. Mocked API: planner-state 12, cp7-review 6, navigation 1. Live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation live journey 1. Live OpenAI + Google: ai-plan 2 | **36 passed** |
 | Clean install | Fresh clone of 5141aa2 with **isolated** databases and roles (`harinav_ci_*`, random passwords, port 3101, no API keys): `npm install`, `db:setup` (migrations 001–008), typecheck, build, `npm test`, `node dist/server.js` + smoke (health, session, trips, manual plan → `503 maps_not_configured`) | **Passed** (428 tests at that commit); isolated databases, roles and clone removed afterwards; the owner's databases untouched |
 | Log scan | About 4,000 dev-server log lines of this cycle | 0 coordinates, 0 emails, 0 keys/tokens, 0 request text, 0 saved labels |
-| Not run | Real driving (DEC-08: never claimed). Owner's targeted manual checklist (CP8_REVIEW §4) | Owner's step |
+| Not run | Real driving (DEC-08: never claimed). Owner's targeted manual regression checklist (kept privately by the owner) | **Pending**: not marked passed until the owner confirms |
 
 **Which tests need real credentials.** `npm test`, the mocked browser specs (`planner-state`,
 `cp7-review`, mocked `navigation`) and CI need **none**. Real Google: `npm run test:live -w server`,

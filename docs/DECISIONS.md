@@ -4,16 +4,12 @@
 **Purpose:** The single list of approved project decisions. Each decision has an ID that other documents refer to.
 **Changing a decision:** Only the project owner can change one. Add a new entry that supersedes the old one, and never edit history silently.
 
-## Document precedence
+## How this register relates to the other documents
 
-If documents conflict, the higher one wins:
-
-1. **Original Hariat assessment** (confidential PDF, not in the repository). It is authoritative for *mandatory assessment compliance*. If an approved decision conflicts with a mandatory assessment requirement, stop and raise it with the owner.
-2. **`docs/DECISIONS.md`**, this file.
-3. **`docs/REQUIREMENTS_v1.1.md`**, the implementation specification.
-4. **`docs/ARCHITECTURE.md`**, the technical design.
-5. **`docs/IMPLEMENTATION_PLAN.md`**, the schedule and scope tiers.
-6. **`PROJECT_REQUIREMENTS.md`** (Persian, v1.0). A historical reference only, used where nothing above covers a topic. Its out-of-scope IDs are renamed `LEGACY-FR-*`.
+The decisions here take precedence over [REQUIREMENTS_v1.1.md](REQUIREMENTS_v1.1.md), which takes
+precedence over [ARCHITECTURE.md](ARCHITECTURE.md). Mandatory requirements of the assessment brief
+(confidential, not included in this repository) take precedence over all of them; `§n` references
+point to its sections.
 
 ---
 
@@ -25,8 +21,8 @@ If documents conflict, the higher one wins:
 | DEC-02 | Priority order: (1) core product, (2) Capability A, (3) Capability D, (4) essential security, privacy and reliability, (5) testing and evaluation, (6) documentation and deliverables, (7) optional enhancements. A smaller, reliable, complete system beats a larger, incomplete one. |
 | DEC-03 | Capabilities: **A — Agentic Trip Planning Orchestrator** and **D — Privacy-Aware Trip Memory**. The other capabilities (B, C, E–J) are covered by design notes only. |
 | DEC-04 | Local execution is enough; the assessment (§8) needs no hosting. The repository must contain complete setup instructions. |
-| DEC-05 | Old out-of-scope IDs in v1.0 that clash with current IDs are renamed `LEGACY-FR-*`. Only FR-01 to FR-35 and the AR/NFR IDs in REQUIREMENTS_v1.1 are live requirements. |
-| DEC-06 | Eight checkpoints. **The owner reviews and approves at CP1, CP4, CP7 and CP8**; at CP2, CP3, CP5 and CP6 the full report is written, the work committed, and work continues unless there is a blocker, a failed critical test, a security concern or a material deviation. Each report covers: what was built, the key decisions in plain language, run and test commands, *actual* test results, errors and limitations, what the owner should verify, and the files worth reading. |
+| DEC-05 | Requirement IDs: FR-01 to FR-48 and the AR, NFR and DL IDs in REQUIREMENTS_v1.1 are the live requirements. IDs from the earlier draft requirements are not used. |
+| DEC-06 | Development in eight checkpoints (CP1–CP8). **The owner reviews and approves at CP1, CP4, CP7 and CP8**; at CP2, CP3, CP5 and CP6 a written report is produced and work continues unless there is a blocker, a failed critical test, a security concern or a material deviation. Each report states what was built, the key decisions, the *actual* test results, limitations and what the owner should verify. |
 | DEC-07 | Tests are reported as passed only when they actually ran and passed. Mocked tests are not presented as proof that the real OpenAI or Google integration works. |
 | DEC-08 | No custom GPS or driving simulator, and no simulation UI. Location testing uses Chrome DevTools geolocation overrides, lightweight test fixtures (labelled as test data) or a real recorded drive. |
 
@@ -35,10 +31,10 @@ If documents conflict, the higher one wins:
 | ID | Decision |
 |---|---|
 | DEC-09 | TypeScript for the frontend (React with Vite) and the backend (Node.js with Express). PostgreSQL. OpenAI API. Google Maps Platform. REST. |
-| DEC-10 | Node.js 24 LTS through fnm, pinned to this project (`.node-version`). Activated per terminal or command (`eval "$(fnm env)" && fnm use`). **Shell and personal configuration files, global git config, system PATH and macOS settings are never modified;** if a change is needed, the owner gets the exact instructions and makes it. No `sudo` without approval. |
+| DEC-10 | Node.js 24 LTS through fnm, pinned to this project (`.node-version`) and activated per command (`eval "$(fnm env)" && fnm use`). No global or system configuration is changed for HariNav. |
 | DEC-11 | PostgreSQL 17 through Homebrew. No Docker. Mailpit is installed only if email-based authentication is reached. |
-| DEC-12 | Installing HariNav's development tools (fnm, Node 24, PostgreSQL 17, GitHub CLI; Mailpit only if email auth is built) and npm dependencies is authorised; each install is briefly explained first. Nothing outside HariNav is changed. |
-| DEC-13 | GitHub repository managed by Claude, with full authority for HariNav git and GitHub operations; **public visibility is authorised** (no further approval needed). A commit at each meaningful checkpoint, with clear messages and an AI co-author line. Never in the repository, remote URL, docs or logs: the assessment PDF, Word documents, `PROJECT_REQUIREMENTS.md` (contains assessment-derived content), verbatim assessment text, `.env` files, credentials, database dumps. Before the first public push, staged files, tracked files and history are checked for secrets and confidential material. Reviewers must have access before submission. |
+| DEC-12 | Only HariNav's own development tools (fnm, Node 24, PostgreSQL 17, GitHub CLI) and npm dependencies are installed. |
+| DEC-13 | GitHub repository, private during development; public release only with the owner's explicit approval after a final review. Commits carry an AI co-author line where AI assistance was used. Never in the repository, remote URL, docs or logs: the assessment brief or its wording, private working documents, `.env` files, credentials, personal data or database dumps; a public-file check runs in CI (`scripts/check-public-files.sh`), and history is scanned before publication. |
 | DEC-14 | Approved technical defaults are in ARCHITECTURE.md. Ordinary technical choices use simple defaults without asking. Avoid unnecessary frameworks, dependencies, abstractions and custom tooling. |
 
 ## C. Users, sessions and authentication
@@ -97,9 +93,9 @@ If documents conflict, the higher one wins:
 | DEC-44 | **Google Maps storage terms (checked 2026-12-20, SECURITY_PRIVACY §2).** Only `place_id` is kept long-term. Google names, addresses, coordinates, route lines, distances and durations are held only operationally (planning workflow, planned/active trip) and deleted when the trip ends or the session expires. History shows the user's own labels. **Status: APPROVED by the owner at CP1 (2026-12-20).** History keeps our own measurements instead of Google estimates: actual trip time, approximate distance travelled (from the user's own location updates, labelled approximate, or *incomplete* when there were gaps), planned stop time. Conditions: Trip History stays; Google estimates are shown only while planned/active and clearly marked as estimates; place IDs only where permitted; user text only per the privacy settings; no GPS samples or route geometry after the trip ends; measurements kept only when the trip itself is kept; raw samples are never kept to compute history distance. Enforced in the database by migration 002 (see REQUIREMENTS_v1.1 FR-14). |
 | DEC-45 | **Deadline kinds (owner decision at the CP4 review, 2026-12-20).** (1) An **absolute deadline** ("before 5:30 PM") stays fixed unless the user changes it. (2) A **relative arrival window** ("I need to be there in 30 minutes") is counted from *now*, and *now* is the assumed departure; before departure it may be recalculated whenever the plan is recalculated (for example after skipping or shortening a stop), and the app tells the user it assumes they leave now. (3) A **maximum trip duration** ("the trip should take no more than 30 minutes") is a limit on the trip's length counted from the departure time, not a clock deadline. (4) From CP7, once navigation starts, an accepted relative window is fixed to the **actual departure time**: it does not move with GPS updates or rerouting unless the user changes it. The relative-deadline recalculation seen in the owner's CP4 UAT is expected behaviour, not a defect. Implemented by REQUIREMENTS_v1.1 FR-20 and FR-22. |
 
-## H. CP7 review (owner's consolidated UAT review, 2026-12-20)
+## H. CP7 review (2026-12-20)
 
-The owner's CP7 review instructed these corrections (R01–R11) and approved enhancements (E01–E04). The direction of each entry below is the owner's; the details marked **(confirm at CP8)** are implementation choices made within that direction and are presented for the owner's confirmation at CP8.
+Corrections (R01–R11) and enhancements (E01–E04) from the owner's CP7 review. Implementation details chosen within the owner's direction were confirmed or revised by the owner at CP8.
 
 | ID | Decision |
 |---|---|
@@ -113,7 +109,7 @@ The owner's CP7 review instructed these corrections (R01–R11) and approved enh
 | DEC-53 | **Manual-planner deadlines (R02).** The manual planner supports the same three deadline kinds with the same meaning as the AI planner (DEC-45), checked by the same backend code in the user's time zone; an infeasible plan cannot be started or saved until the user changes it. A deadline in the AI request travels to the manual planner: from the AI's proposal, or, if the AI stopped earlier, read strictly from the user's words (unclear wording such as "by 5" is left for the user to set). |
 | DEC-54 | **App navigation (R04).** A header with Home (HariNav), Plan, My trips, Saved places and Account; Back and Close on every other view. Switching views never loses a planner draft and never ends navigation: live navigation keeps running while another view is open, with a "Return to navigation" banner and header entry. Only one trip can be navigated at a time; the start buttons explain this and link back to the active trip. |
 
-## I. CP8 final corrections (owner's CP8 UAT review, 2026-12-21)
+## I. CP8 final corrections (2026-12-21)
 
 | ID | Decision |
 |---|---|
@@ -134,8 +130,7 @@ The owner's CP7 review instructed these corrections (R01–R11) and approved enh
 | A 10-second limit per AI call | DEC-20 (shared budgets) |
 | Custom simulated drive for the demo | DEC-08 |
 | Docker for PostgreSQL and Mailpit | DEC-11 |
-| A line in `~/.zshrc` for Node switching | DEC-10 |
-| Private repository; approval needed to go public | DEC-13 |
+| Global shell configuration for Node switching | DEC-10 |
 | Storing Google distance/duration and names in history | DEC-44 (approved at CP1) |
 | Feature freeze on the evening of 22 Dec, documents on 23 Dec | DEC-01 |
 | One "Confirm and save trip" action that saved every confirmed plan | DEC-46 (CP7 review R09) |

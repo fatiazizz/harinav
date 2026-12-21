@@ -43,16 +43,21 @@ confirms. Registered users can opt in to trip history and a small set of structu
 
 Test cases with expected and actual results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md#assessment-test-cases-dl-04).
 
-## Personal contribution and AI tools
+## Personal Contribution and AI Assistance
 
-The project owner wrote the original requirements, chose Capabilities A and D, made every product
-and privacy decision (docs/DECISIONS.md), set up the Google Cloud and OpenAI projects and keys,
-reviewed each checkpoint, and personally tested the app (user acceptance testing at CP2, CP4 and
-CP7; findings and fixes in docs/TEST_REPORT.md). The code, tests and documents were written with
-**Claude Code** (Anthropic) as the AI coding assistant, directed and reviewed by the owner; every
-AI-assisted commit carries a `Co-Authored-By` line. The full record of who did what is in
-[docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md). *(Owner: review and adjust this paragraph in
-your own words before submission.)*
+I led the requirements analysis, product design, scope definition, and acceptance criteria for HariNav. I selected advanced Capabilities A and D, evaluated and approved architectural decisions, defined privacy and data-retention policies, and established security, reliability, and API cost-control requirements.
+
+I configured the Google Cloud and OpenAI projects, reviewed implementation checkpoints, and personally conducted user acceptance testing throughout CP2, CP4, CP7, and CP8. I identified and documented defects, evaluated alternative solutions, prioritized corrections, and directed subsequent implementation and regression testing.
+
+As this project introduced me to technologies and APIs that I had not previously worked with, particularly agentic AI, OpenAI API integration, and Google Maps Platform APIs, I used **ChatGPT (OpenAI)** as a learning and technical guidance resource to understand these technologies, explore their capabilities, familiarize myself with their integration requirements, and develop my understanding of relevant technical concepts and best practices.
+
+I used **Claude Code (Anthropic)** as the primary AI coding assistant for implementation, automated testing, debugging, refactoring, and technical documentation.
+
+The project was developed through an iterative, AI-assisted engineering workflow in which I directed the work, reviewed implementation outcomes, made final product decisions, and validated application behavior through hands-on testing. This experience also provided an opportunity to rapidly learn unfamiliar technologies and apply newly acquired knowledge to a practical software engineering challenge.
+
+The implementation, test results, decision history, known limitations, and AI-assisted development process are documented throughout the repository, particularly in `docs/DEVELOPMENT_LOG.md`, `docs/DECISIONS.md`, and `docs/TEST_REPORT.md`.
+
+## Documentation
 
 | Document | Purpose |
 |---|---|
@@ -65,10 +70,10 @@ your own words before submission.)*
 | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) | How the OpenAI model was chosen; measured latency and cost |
 | [docs/REMAINING_CAPABILITIES.md](docs/REMAINING_CAPABILITIES.md) | Design notes for capabilities B, C, E–J |
 | [docs/TRACEABILITY.md](docs/TRACEABILITY.md) | Requirement → implementation → test → status |
-| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | Video script and recording checklist |
-| [docs/CP8_REVIEW.md](docs/CP8_REVIEW.md) | CP8 review pack: retrospectives, ID reconciliation, manual checklist |
-| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Schedule and checkpoints |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Record of owner decisions and AI-assisted work |
+
+The assessment brief is confidential and is not included in this repository; `§n` references in
+the documents point to its sections.
 
 ## Prerequisites (macOS)
 
@@ -128,8 +133,8 @@ Location, and pick or type a position.
 | `client/.env.local` | `VITE_GOOGLE_MAPS_MAP_ID` | Optional map ID; defaults to Google's demo ID |
 | `client/.env.local` | `VITE_GOOGLE_MAPS_BROWSER_KEY` | Browser key, restricted to localhost and Maps JavaScript API |
 
-The daily caps count **UTC days** (they reset at 00:00 UTC, which is 20:30 in Newfoundland
-standard time). They are persistent PostgreSQL counters, updated atomically, kept across restarts,
+The daily caps count **UTC days**: they reset at 00:00 UTC, which is 20:30 Newfoundland Standard
+Time (NST); during daylight saving time (NDT) the local reset time is 21:30. They are persistent PostgreSQL counters, updated atomically, kept across restarts,
 and a cap that cannot be checked refuses the call (fails closed). The per-hour request limits
 (per session and per IP) are in memory and also differ by `NODE_ENV` (docs/API.md "Rate limits").
 
@@ -204,6 +209,10 @@ builds, passes `npm test` and starts; planning then answers `503 maps_not_config
 
 ## AI-assisted development
 
-This project is built by the project owner with Claude Code (Anthropic) as an AI coding assistant.
-Owner decisions, AI-generated work and owner verification are recorded in
-[docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md); commits carry a `Co-Authored-By` line.
+The project owner directed the work, made the product and privacy decisions and tested the app.
+**Claude Code (Anthropic)** was the AI coding assistant for implementation, tests, debugging and
+documentation; commits written with it carry a `Co-Authored-By` line. **ChatGPT (OpenAI)** was used
+by the owner as a learning and technical-guidance resource. Owner decisions, AI-assisted work and
+owner verification are recorded in [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md). The OpenAI
+model used *inside* HariNav (`gpt-5.4-mini`) is part of the product and is described in
+[docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md).

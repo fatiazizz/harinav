@@ -240,7 +240,8 @@ release): "Make three stops: gas, a pharmacy and coffee, and get there within 20
 destination. A backend rule now asks "Where are you going?" when every place searched was only a
 stop type; after it, `assessment_conflict` **3/3** and `r01_mall_gas` **3/3**.
 
-Cost of the CP8 evaluation rounds: about USD 0.05 to 0.06. App usage of OpenAI on 2026-12-21 (UTC),
+Cost of the CP8 evaluation rounds: about USD 0.05 to 0.06 (all costs in this document are
+estimates from OpenAI's list prices in US dollars, not billed charges). App usage of OpenAI on 2026-12-21 (UTC),
 from `evaluation_events`: 92 model calls, about 273,000 input and 4,900 output tokens, an
 estimated USD 0.06 (most input tokens are cached prompt prefixes, billed at USD 0.075 per million
 instead of 0.75). Prices checked on the official OpenAI pricing page on 2026-12-21: USD 0.75 input

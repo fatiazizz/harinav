@@ -74,7 +74,7 @@ Status values: **Verified** (automated tests and, where it matters, live checks 
 |---|---|---|
 | DL-01 repository with setup steps | README | Done; clean-install check in the CP8 report |
 | DL-02 summary: features, scenarios, contribution, AI tools | README "Features", "Assessment scenarios", "Personal contribution" | Draft; owner to review the contribution wording |
-| DL-03 video | `docs/DEMO_SCRIPT.md` | Script ready; recording by the owner on 23 Dec |
+| DL-03 video | Owner's presentation (script kept by the owner, not in the repository) | Recording by the owner on 23 Dec |
 | DL-04 test cases | TEST_REPORT "Assessment test cases" (20) | Done |
 | DL-05 architecture and AI design note | ARCHITECTURE.md (diagram §2, agent §4, as built §7.1), MODEL_SELECTION.md (model, parameters, latency, cost) | Done |
 | DL-06 security and privacy note | SECURITY_PRIVACY.md | Done |

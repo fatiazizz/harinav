@@ -1,8 +1,8 @@
 # HariNav — Requirements v1.1 (English, authoritative)
 
-**Status:** Approved 2026-12-20. Replaces `PROJECT_REQUIREMENTS.md` v1.0 (Persian) for implementation.
+**Status:** Approved 2026-12-20; extended at the CP7 and CP8 reviews (§3.6, §3.6a). Replaces the owner's earlier draft requirements (v1.0) for implementation.
 **Precedence:** see `docs/DECISIONS.md`. The original assessment wins for mandatory compliance, then the decisions (DEC-xx), then this file.
-**Assessment references:** `§n` points to sections of the original Hariat assessment PDF (confidential, not in the repository).
+**Assessment references:** `§n` points to sections of the assessment brief (confidential, not included in this repository).
 
 ## 1. Product summary
 
@@ -13,7 +13,7 @@ HariNav is a web app for planning driving trips from plain-English requests. An 
 | Tier | Meaning |
 |---|---|
 | **M** — Must-have | Must work and be tested by 2026-12-22. |
-| **T** — If time | Built only after every M item is done and verified, and only before the optional-feature cut-off (IMPLEMENTATION_PLAN §4). |
+| **T** — If time | Built only after every M item is done and verified, and only before the optional-feature cut-off (2026-12-22 11:00 NST). |
 | **X** — Deferred | Not built. Listed in the README as a known limitation, or as a design note for B, C, E–J. |
 
 Every requirement also states its assessment basis: **A-Mand** (a mandatory assessment requirement), **A-Cap** (required by our chosen capability A or D), or **Eng** (supporting engineering practice or a v1.0 baseline item).
@@ -152,7 +152,7 @@ CP8-UAT-02 was withdrawn by the owner and needs no requirement. CP8-UAT-03 was a
 |---|---|---|
 | DL-01 | Private GitHub repository with full source and README setup steps; reviewer access arranged before submission | §8.1 |
 | DL-02 | README summary: features, the §5 scenarios each one satisfies, what the owner personally decided, built with AI assistance and checked, and which AI coding tools were used | §8.2 |
-| DL-03 | Video script and talking points (recording on 23 Dec by the owner: at least 10 minutes, face and screen, order *name → summary → demo → reflection*) | §8.3, Video flow |
+| DL-03 | Video presentation by the owner (script kept by the owner, not in the repository; recording on 23 Dec: at least 10 minutes, face and screen, order *name → summary → demo → reflection*) | §8.3, Video flow |
 | DL-04 | Test report (`docs/TEST_REPORT.md` or CSV) with at least 12 cases: expected, actual, pass/fail; unseen and adversarial included; categories as in DEC-42 | §8.4 |
 | DL-05 | Architecture and AI design note: diagram, orchestration, tools, data flow, trust boundaries, model and provider, prompt strategy, schemas, tool definitions, model parameters, **measured** latency and cost, known weaknesses | §8.5 |
 | DL-06 | Security and privacy note: data collected, retention, secrets, prompt-injection controls, deletion controls, Google storage terms | §8.6 |
@@ -174,6 +174,6 @@ CP8-UAT-02 was withdrawn by the owner and needs no requirement. CP8-UAT-03 was a
 - Preferences `requires_accessible_parking` and `likes_coffee_stops`, and free-text preferences
 - "Quiet" and other attributes the provider doesn't supply
 - Custom location simulator (DEC-08)
-- Everything in v1.0's out-of-scope table (`LEGACY-FR-33`, `LEGACY-FR-35…40`, `LEGACY-FR-41`, `LEGACY-FR-43`, `LEGACY-FR-51…55`, `LEGACY-FR-70…73`); `LEGACY-FR-33` is satisfied by `search_nearby_places` (DEC-28)
+- Everything listed as out of scope in the earlier draft requirements; its place-suggestion item is covered by `search_nearby_places` (DEC-28)
 
 **T items, in order:** (1) FR-02 email verification, (2) FR-02 password reset, (3) FR-03 migration.

@@ -68,10 +68,12 @@ harinav/
 │   ├── domain/         eta, feasibility, stopDurations, offRoute, labels
 │   └── jobs/           hourly clean-up
 ├── server/test/        unit/ integration/ (mocked providers) live/ (opt-in, real keys)
-├── e2e/                Playwright journeys (2)
-├── eval/               evaluation cases + runner
-├── docs/               DECISIONS, REQUIREMENTS_v1.1, ARCHITECTURE, IMPLEMENTATION_PLAN,
-│                       API, SECURITY_PRIVACY, REMAINING_CAPABILITIES, TEST_REPORT
+├── e2e/                Playwright browser tests (mocked and live)
+├── server/eval/        AI evaluation scenarios + runner (fixture maps)
+├── docs/               DECISIONS, REQUIREMENTS_v1.1, ARCHITECTURE, API, SECURITY_PRIVACY,
+│                       MODEL_SELECTION, REMAINING_CAPABILITIES, TEST_REPORT, TRACEABILITY,
+│                       DEVELOPMENT_LOG
+├── scripts/            database setup, public-file check
 ├── .env.example  .node-version  package.json (npm workspaces)  README.md
 ```
 
@@ -398,4 +400,4 @@ CI (GitHub Actions) on every push runs type checks, unit and integration tests, 
 - **Stack:** npm workspaces · Vite + React + TypeScript · Express + TypeScript · `pg` with plain SQL migrations · Zod · OpenAI official SDK · Google REST calls through `fetch` behind `MapsProvider` · `@vis.gl/react-google-maps` · Argon2id (pre-built library) · `helmet` · `express-rate-limit` · `pino` · Vitest · Supertest · Playwright.
 - **Two Google keys:**
   - browser key: Maps JavaScript API only, limited to `localhost` sites
-  - server key: Places (New), Geocoding and Routes only, never sent to the client
+  - server key: Places API (New) and Routes API (HariNav makes no Geocoding API calls), never sent to the client

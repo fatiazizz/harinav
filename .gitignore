@@ -11,10 +11,24 @@
 *.pdf
 *.docx
 *.doc
-PROJECT_REQUIREMENTS.md
+PROJECT_REQUIREMENTS*
 *.dump
 *.sql.gz
 *.backup
+
+# --- Private development material (kept outside the repository; never published) ---
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
+docs/IMPLEMENTATION_PLAN.md
+docs/DEMO_SCRIPT.md
+docs/CP*_REVIEW*
+*.jsonl
+*.bundle
+*.tar.gz
+HariNav-PRIVATE/
+private/
 
 # --- Dependencies and build output ---
 node_modules/

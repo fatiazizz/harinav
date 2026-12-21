@@ -86,22 +86,28 @@ usage; first paid tier). Each billing category has its own daily cap, counted in
 (`provider_usage_daily`), so the caps **survive restarts** and concurrent requests **cannot
 overshoot** (one atomic increment-if-below-cap statement). Retries count. Days are UTC.
 
-| Category (env variable) | Default cap / day | Used for | Google SKU (our field masks) | Free / month | Price |
+| Category (env variable) | Default cap / day (production / development) | Used for | Google SKU (our field masks) | Free / month | List price per 1,000 (USD) |
 |---|---|---|---|---|---|
-| Autocomplete (`MAPS_DAILY_CAP_AUTOCOMPLETE`) | 400 | suggestions while typing | Autocomplete Requests | 10,000 | $2.83 |
-| Place details (`MAPS_DAILY_CAP_PLACE_DETAILS`) | 150 | area of a picked place (UAT-001), `location` only | Place Details Essentials | 10,000 | $5.00 |
-| Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 | AI agent: one per named place and one per kind of stop (a two-stop plan uses about 3, so about 20 plans a day); along a route it asks for 20 results in the same request | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
-| Routes (`MAPS_DAILY_CAP_ROUTES`) | 150 | every route (traffic-aware) | Compute Routes Pro (traffic-aware) | 5,000 | $10.00 |
+| Autocomplete (`MAPS_DAILY_CAP_AUTOCOMPLETE`) | 400 / 2000 | suggestions while typing | Autocomplete Requests | 10,000 | $2.83 |
+| Place details (`MAPS_DAILY_CAP_PLACE_DETAILS`) | 150 / 1000 | area of a picked place (UAT-001, `location` only); fresh place names for stored trips (DEC-59, `displayName,formattedAddress`) | Place Details Essentials (area); Place Details Pro (names) | 10,000 / 5,000 | $5.00 / $17.00 |
+| Text search (`MAPS_DAILY_CAP_TEXT_SEARCH`) | 60 / 1000 | AI agent: one per named place and one per kind of stop (a two-stop plan uses about 3, so about 20 plans a day); along a route it asks for 20 results in the same request | Text Search Pro; Enterprise when "open now" is requested | 5,000 / 1,000 | $32 / $35 |
+| Routes (`MAPS_DAILY_CAP_ROUTES`) | 150 / 1000 | every route (traffic-aware) | Compute Routes Pro (traffic-aware) | 5,000 | $10.00 |
 
-**OpenAI** (`OPENAI_DAILY_CAP_REQUESTS`, default 300 requests per UTC day, counted in the same
+**OpenAI** (`OPENAI_DAILY_CAP_REQUESTS`, default 300 requests per UTC day in production and 600 in
+development, counted in the same
 table under `openai_requests`):
 - One request is one agent turn; a full plan usually takes 2–4 turns.
 - At about USD 0.001 per turn with gpt-5.4-mini, the cap limits AI spend to about USD 0.30–1.50 a
   day. See [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - When the cap is reached, AI planning stops with `provider_quota`, and the manual planner still works.
 
-- Worst case if every Google cap were hit on one day, ignoring free usage: about USD 5.50. In practice
-  this project's usage stays inside the monthly free amounts.
+- Worst case if every Google cap were hit on one day, at list prices and ignoring the monthly free
+  usage: about USD 7 with the production defaults and about USD 65 with the development defaults.
+  These are **estimates from Google's published list prices in US dollars** (pricing pages read on
+  2026-12-21), not charges from a billing account; the actual bill depends on the account's free
+  usage, currency and taxes. This project's measured usage has stayed far below the caps.
+- Days are UTC: 00:00 UTC is 20:30 Newfoundland Standard Time (NST), or 21:30 during daylight
+  saving time (NDT).
 - A cap of `0` disables that category. When a cap is reached, the API answers
   `503 maps_daily_limit` (nothing is sent to Google; it resets at midnight UTC). If Google
   itself throttles us (its own HTTP 429), the answer is `503 maps_busy`: temporary, so retry
