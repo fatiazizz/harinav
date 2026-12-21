@@ -361,6 +361,17 @@ precise enough" and the app says so.
 | AI evaluation, assessment example | "Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes." (2 runs): one asked for the destination (none given), one planned the three stops and reported the deadline as infeasible | Passed (both acceptable) |
 | Not run | Real driving test (not done, DEC-08). Owner's manual regression checklist (CP8 report) | Owner's step |
 
+**Final regression for CP8 (2026-12-21, after all fixes, commit d9f90b1):**
+
+| Kind | What ran | Result |
+|---|---|---|
+| Browser, whole set | `npx playwright test`: 33 tests (mocked API: cp7-review 6, planner-state 9, navigation 1; live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation 1; live OpenAI + Google: ai-plan 2) | **33 passed** |
+| Clean install | Fresh clone of the pushed repository → `npm ci` → typecheck → build → `npm test` (existing local databases; `db:setup`/`db:migrate` not re-run, to leave the existing roles untouched) | **Passed** (404 tests) |
+| CI | GitHub Actions on d9f90b1 | **Passed** |
+| Log scan | 2,332 dev-server log lines covering all CP7-review runs | 0 coordinates, 0 request text, 0 keys, 0 emails, 0 saved labels |
+| Repository scan | Tracked files and full history: no `.env`, PDF, Word, `PROJECT_REQUIREMENTS.md`, test results or dumps; no key patterns or the owner's email | **Clean** (repository still private) |
+| Usage on 2026-12-21 (UTC) after all runs | Routes 13, Text Search 16, Autocomplete 12, Place Details 2, OpenAI 24 requests (USD 0.02 in the app) + evaluation runs (about USD 0.05, outside the app counters) | Far below the daily caps |
+
 ### CP7 review register
 
 | ID | Kind | Root cause | Resolution | Regression tests | Status |
