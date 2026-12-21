@@ -323,3 +323,117 @@ describe('R03: a stop type with no category keeps its meaning', () => {
     }
   });
 });
+
+describe('R03 (live finding): an explicit fuel word beats a saved fuel type, enforced by the backend', () => {
+  const savedElectric = [
+    { key: 'preferred_fuel_type' as const, value: 'electric', source: 'saved' as const },
+  ];
+  const evSearch = call('search_nearby_places', {
+    category: 'ev_charging',
+    keyword: null,
+    along_route: 'route:1',
+    near: null,
+    max_results: 3,
+  });
+
+  it('“stop for gas” with a saved electric type searches gas stations and proposes a gas stop', async () => {
+    const maps = new FixtureMaps();
+    const model = new ScriptedModel([
+      tools(call('geocode_place', { query: 'Avalon Mall', near: 'CURRENT_LOCATION' })),
+      tools(route()),
+      // The recorded live mistake: the model follows the saved type instead of the words.
+      tools(evSearch),
+      (msgs) => {
+        const r = toolResult(msgs, evSearch.id) as { fuel_note: string };
+        expect(r.fuel_note).toMatch(/explicitly asked for gas/);
+        return tools(
+          call(
+            'save_trip',
+            proposal({
+              stops: [
+                { ref: 'place:2', label: 'gas', category: 'ev_charging', user_minutes: null },
+              ],
+            }),
+          ),
+        );
+      },
+    ]);
+    const out = await run(model, 'Drive me to Avalon Mall and stop for gas on the way.', {
+      maps,
+      savedPreferences: savedElectric,
+    });
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    const queries = maps.calls
+      .filter((c) => c.method === 'searchText')
+      .map((c) => (c.input as { query: string }).query);
+    expect(queries).toContain('gas station');
+    expect(queries).not.toContain('EV charging station');
+    expect(out.plan.points[1]!.category).toBe('gas_station');
+    expect(out.plan.agent.appliedPreferences).toContainEqual(
+      expect.objectContaining({
+        key: 'preferred_fuel_type',
+        source: 'request',
+        overrides: 'electric',
+      }),
+    );
+  });
+
+  it('“refuel” names no kind, so the saved electric type still applies', async () => {
+    const maps = new FixtureMaps();
+    const model = new ScriptedModel([
+      tools(call('geocode_place', { query: 'Avalon Mall', near: 'CURRENT_LOCATION' })),
+      tools(route()),
+      tools(evSearch),
+      tools(
+        call(
+          'save_trip',
+          proposal({
+            stops: [
+              { ref: 'place:2', label: 'refuel', category: 'ev_charging', user_minutes: null },
+            ],
+          }),
+        ),
+      ),
+    ]);
+    const out = await run(model, 'Drive me to Avalon Mall and stop to refuel on the way.', {
+      maps,
+      savedPreferences: savedElectric,
+    });
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    expect(out.plan.points[1]!.category).toBe('ev_charging');
+  });
+});
+
+describe('R10 (live finding): “no driving trip” after the destination was found', () => {
+  const geocode = call('geocode_place', { query: 'torbay beach', near: 'CURRENT_LOCATION' });
+
+  it('“tget me to the torbay beach”: one refusal gets a second look, and the trip is planned', async () => {
+    const model = new ScriptedModel([
+      tools(geocode),
+      final({
+        kind: 'cannot_plan',
+        message: 'No driving trip was found in the request.',
+        candidate_refs: [],
+      }),
+      (msgs) => {
+        const last = msgs.at(-1)!;
+        expect(last.role === 'user' && last.content).toMatch(/This is a driving trip to it/);
+        return tools(
+          call('save_trip', proposal({ destination: { ref: 'place:1', label: 'torbay beach' } })),
+        );
+      },
+    ]);
+    const out = await run(model, 'tget me to the torbay beach');
+    expect(out.status).toBe('awaiting_confirmation');
+  });
+
+  it('a request by another way of travelling is a real refusal: no second look', async () => {
+    const model = new ScriptedModel([
+      tools(geocode),
+      final({ kind: 'cannot_plan', message: 'This is not a driving trip.', candidate_refs: [] }),
+    ]);
+    const out = await run(model, 'walk me to the torbay beach');
+    expect(out.status).toBe('failed');
+    expect(model.seen).toHaveLength(2);
+  });
+});

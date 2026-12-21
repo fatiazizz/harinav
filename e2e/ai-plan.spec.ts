@@ -28,7 +28,9 @@ test.describe('AI planning (Capability A, live)', () => {
     await expect(page.getByRole('heading', { name: 'Assumptions' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Save trip for later' }).click();
-    await expect(page.getByTestId('trip-detail').getByText('Saved plan')).toBeVisible();
+    await expect(
+      page.getByTestId('trip-detail').getByText('Saved plan', { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(/2 stop\(s\)/)).toBeVisible();
   });
 

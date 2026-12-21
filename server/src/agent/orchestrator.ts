@@ -23,6 +23,7 @@ import {
   type PlaceEntry,
   type StepRecord,
 } from './tools.js';
+import { enforceFuelStop, looksLikeDrivingRequest } from './fuelWords.js';
 import { checkChoice, groundedIn, isKindOnly, mentionedIn } from './placeMatch.js';
 
 export const MAX_TURNS = 6;
@@ -425,6 +426,17 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (!v) return null;
     if (usesUnseenRef(call)) return null;
     const name = v.name as Exclude<ToolName, 'save_trip'>;
+    // R03: an explicit "gas" or "charge" in the user's words decides the kind of fuel
+    // stop, whatever the model or a saved preference says.
+    let fuelNote: string | null = null;
+    if (name === 'search_nearby_places') {
+      const a = v.args as { category: string };
+      const enforced = enforceFuelStop(a.category, input.userText);
+      if (enforced !== a.category) {
+        fuelNote = `The user explicitly asked for ${enforced === 'gas_station' ? 'gas' : 'charging'}, so ${enforced} was searched instead of ${a.category}. Use category ${enforced} for this stop.`;
+        v.args = { ...a, category: enforced };
+      }
+    }
     const key = `${name}:${JSON.stringify(v.args)}`;
     const s = step(name);
     if (key in state.cache) {
@@ -438,7 +450,11 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     }
     const t0 = performance.now();
     try {
-      const { result, summary } = await runTool(name, v.args, ctx);
+      const ran = await runTool(name, v.args, ctx);
+      const result = fuelNote
+        ? { ...(ran.result as Record<string, unknown>), fuel_note: fuelNote }
+        : ran.result;
+      const summary = fuelNote ? `${ran.summary} (as you asked)` : ran.summary;
       s.status = 'completed';
       s.summary = summary;
       s.ms = Math.round(performance.now() - t0);
@@ -486,6 +502,14 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (!v) return null;
     if (usesUnseenRef(call)) return null;
     proposed = v.args as SaveTripArgs;
+    // R03: a fuel stop is the kind the user named, never the other kind.
+    proposed = {
+      ...proposed,
+      stops: proposed.stops.map((st) => ({
+        ...st,
+        category: enforceFuelStop(st.category, input.userText),
+      })),
+    };
     // Deterministic destination check (R11, R01): before any route is computed.
     const problem = await checkPlaces(proposed);
     if (problem) {
@@ -808,8 +832,8 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         const aboutMatch = /exact match|no match|couldn.?t find|could not find|not found/i.test(
           final.data.message,
         );
-        const named = aboutMatch ? sureMatchForRefusal() : null;
-        if (named && !matchRedirected && turn < MAX_TURNS) {
+        const named = sureMatchForRefusal();
+        if (aboutMatch && named && !matchRedirected && turn < MAX_TURNS) {
           matchRedirected = true;
           const s = step('model_reply');
           s.status = 'completed';
@@ -830,6 +854,26 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           transcript.messages.push({
             role: 'user',
             content: `${BACKEND_PREFIX} You already have ${route.ref} to a verified destination. Do not give up: search for any stops the user asked for, then call save_trip alone. save_trip only proposes the plan; the user confirms it in the app.`,
+          });
+          continue;
+        }
+        // "No driving trip found" for a request that asks to be taken somewhere by car,
+        // whose destination the user's own words found exactly (R10, e.g. a typo such as
+        // "tget me to the torbay beach"): continue, once. Other modes are real refusals.
+        if (
+          named &&
+          !matchRedirected &&
+          !progressRedirected &&
+          looksLikeDrivingRequest(userText) &&
+          turn < MAX_TURNS
+        ) {
+          matchRedirected = true;
+          const s = step('model_reply');
+          s.status = 'completed';
+          s.summary = `“${(named.query ?? '').slice(0, 60)}” was found: continuing (corrected automatically)`;
+          transcript.messages.push({
+            role: 'user',
+            content: `${BACKEND_PREFIX} The user asked to be taken somewhere, and ${named.ref} is the only place found for their words, an exact match. This is a driving trip to it: continue planning. Answer cannot_plan again only if the request is truly not a driving trip.`,
           });
           continue;
         }

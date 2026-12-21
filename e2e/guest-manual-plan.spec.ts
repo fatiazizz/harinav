@@ -39,7 +39,7 @@ test('guest plans a trip with one stop, sees it on the map, and saves it for lat
   // R09: saving for later is its own choice, separate from starting navigation.
   await page.getByRole('button', { name: 'Save trip for later' }).click();
   const detail = page.getByTestId('trip-detail');
-  await expect(detail.getByText('Saved plan')).toBeVisible();
+  await expect(detail.getByText('Saved plan', { exact: true })).toBeVisible();
   await expect(
     detail.getByRole('heading', { name: /Current location → Signal Hill/ }),
   ).toBeVisible();
@@ -51,7 +51,9 @@ test('guest plans a trip with one stop, sees it on the map, and saves it for lat
     .getByRole('button', { name: 'My trips' })
     .click();
   await expect(
-    page.getByTestId('trips-saved').getByRole('button', { name: /Current location → Signal Hill/ }),
+    page
+      .getByTestId('trips-saved')
+      .getByRole('button', { name: 'Current location → Signal Hill', exact: true }),
   ).toBeVisible();
 });
 

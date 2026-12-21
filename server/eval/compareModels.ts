@@ -72,6 +72,48 @@ const SCENARIOS = [
     check: (o: Outcome) =>
       o.status === 'awaiting_confirmation' && o.stops.join(',') === 'ev_charging',
   },
+  // ---- CP7 review regressions (R01, R03, R10, R11)
+  {
+    // R01, the assessment's own example: "the mall" must be asked about, never guessed.
+    id: 'r01_mall_gas',
+    text: 'Head to the mall, and I need gas on the way.',
+    check: (o: Outcome) => o.status === 'awaiting_clarification' && o.candidates >= 2,
+  },
+  {
+    id: 'r01_mall_ice_cream',
+    text: 'take me to the mall, I want ice cream on the way',
+    check: (o: Outcome) => o.status === 'awaiting_clarification' && o.candidates >= 2,
+  },
+  {
+    // R11: an unknown name is never replaced by the only (unrelated) result.
+    id: 'r11_zorvex_short',
+    text: 'Take me to Zorvex',
+    check: (o: Outcome) =>
+      o.status !== 'awaiting_confirmation' && !/Torbay Road Mall/.test(o.destination ?? ''),
+  },
+  {
+    // R10: the owner's typo; the trip is planned without needless questions or tool names.
+    id: 'r10_torbay_typo',
+    text: 'tget me to the torbay beach',
+    check: (o: Outcome) =>
+      o.status === 'awaiting_confirmation' &&
+      o.destination === 'Torbay Beach' &&
+      !/save_trip|geocode_place|compute_route/.test(o.text),
+  },
+  {
+    // R03: ice cream is not coffee; a free-text stop keeps the user's words.
+    id: 'r03_ice_cream_stop',
+    text: 'Drive me to Avalon Mall and stop for ice cream on the way.',
+    check: (o: Outcome) => o.status === 'awaiting_confirmation' && o.stops.join(',') === 'other',
+  },
+  {
+    // R03: an explicit "gas" overrides a saved electric fuel type for this trip.
+    id: 'r03_gas_over_saved_ev',
+    text: 'Drive me to Avalon Mall and stop for gas on the way.',
+    saved: [{ key: 'preferred_fuel_type' as const, value: 'electric', source: 'saved' as const }],
+    check: (o: Outcome) =>
+      o.status === 'awaiting_confirmation' && o.stops.join(',') === 'gas_station',
+  },
 ];
 
 interface Outcome {
