@@ -32,6 +32,7 @@ import {
   isKindOnly,
   matchStrength,
   mentionedIn,
+  words,
 } from './placeMatch.js';
 import { haversineMeters } from '../domain/geo.js';
 
@@ -1021,6 +1022,27 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           });
           continue;
         }
+        // No destination named at all: every place searched for was only a kind of place
+        // ("gas, a pharmacy and coffee"). That is a missing destination, not a place that
+        // could not be found: ask for it (CP8, assessment conflict example).
+        const searched = [
+          ...new Set(state.places.filter((x) => x.via === 'geocode').map((x) => x.query ?? '')),
+        ];
+        const geocodeSteps = state.steps.filter((x) => x.tool === 'geocode_place');
+        if (
+          geocodeSteps.length > 0 &&
+          (searched.length === 0 || searched.every((q) => stopKindOnly(q))) &&
+          geocodeQueriesKindOnly(transcript.messages)
+        ) {
+          const s = step('model_reply');
+          s.status = 'completed';
+          s.summary = 'No destination in the request: asking you';
+          return await finish({
+            status: 'awaiting_clarification',
+            question: 'Where are you going? I need a destination to plan the route.',
+            candidates: [],
+          });
+        }
         return await finish(fail('cannot_plan', false, userFacing(final.data.message)));
       }
       // CP8-UAT-01: "where do you want to go from <the place>?" for a request that is only
@@ -1100,6 +1122,57 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
 export { PROMPT_VERSION };
 
 type RouteArgs = { origin: string; stops: string[]; destination: string };
+
+/** True when every place the model searched for by name was only a kind of place. */
+function geocodeQueriesKindOnly(messages: ModelMessage[]): boolean {
+  const queries: string[] = [];
+  for (const m of messages) {
+    if (m.role !== 'assistant' || !m.tool_calls) continue;
+    for (const c of m.tool_calls) {
+      if (c.function.name !== 'geocode_place') continue;
+      try {
+        queries.push(String((JSON.parse(c.function.arguments) as { query?: unknown }).query ?? ''));
+      } catch {
+        return false;
+      }
+    }
+  }
+  return queries.length > 0 && queries.every((q) => stopKindOnly(q));
+}
+
+/** Words for the kinds of stop HariNav searches along a route (not destinations such as "the mall"). */
+const STOP_KIND_WORDS = new Set([
+  'gas',
+  'gasoline',
+  'petrol',
+  'fuel',
+  'diesel',
+  'station',
+  'coffee',
+  'cafe',
+  'espresso',
+  'pharmacy',
+  'drugstore',
+  'drug',
+  'grocery',
+  'groceries',
+  'supermarket',
+  'atm',
+  'bank',
+  'cash',
+  'charging',
+  'charger',
+  'ev',
+  'restaurant',
+  'food',
+  'fast',
+  'shop',
+  'store',
+]);
+function stopKindOnly(q: string): boolean {
+  const w = words(q);
+  return w.length > 0 && w.every((x) => STOP_KIND_WORDS.has(x));
+}
 
 /** The saved fuel type for the model's context: an enum value only (Capability D). */
 function savedFuelType(saved: AppliedPreference[] | undefined) {

@@ -409,3 +409,35 @@ describe('CP8-UAT-03: a large detour from stops is explained, never hidden or ch
     );
   });
 });
+
+describe('a request with no destination is asked about, not refused as "not found"', () => {
+  it('searching only for kinds of places, then giving up, becomes “Where are you going?”', async () => {
+    const model = new ScriptedModel([
+      tools(geocode('gas, a pharmacy and coffee')),
+      final({
+        kind: 'cannot_plan',
+        message: 'I couldn\u2019t find an exact match for "gas, a pharmacy and coffee".',
+        candidate_refs: [],
+      }),
+    ]);
+    const out = await run(
+      model,
+      'Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes.',
+    );
+    if (out.status !== 'awaiting_clarification') throw new Error(out.status);
+    expect(out.question).toBe('Where are you going? I need a destination to plan the route.');
+  });
+
+  it('an unknown specific name is still a clear “not found”', async () => {
+    const model = new ScriptedModel([
+      tools(geocode('Blorptown Arena')),
+      final({
+        kind: 'cannot_plan',
+        message: 'I couldn\u2019t find Blorptown Arena.',
+        candidate_refs: [],
+      }),
+    ]);
+    const out = await run(model, 'take me to Blorptown Arena');
+    expect(out).toMatchObject({ status: 'failed', code: 'cannot_plan' });
+  });
+});
