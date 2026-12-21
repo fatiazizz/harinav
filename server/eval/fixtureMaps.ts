@@ -54,6 +54,11 @@ const CATALOGUE: { match: RegExp; places: PlaceCandidate[] }[] = [
       P('avalon', 'Avalon Mall', '48 Kenmount Rd, St. John’s, NL', 47.5607, -52.7525, [
         'shopping_mall',
       ]),
+      // CP7 review (live finding): Google also returns the mall's bus stop, 81 m away.
+      P('avalonbus', 'Avalon Mall', 'St. John’s, NL', 47.5613, -52.7531, [
+        'bus_stop',
+        'transit_station',
+      ]),
     ],
   },
   {

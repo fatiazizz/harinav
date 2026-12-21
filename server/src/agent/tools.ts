@@ -9,7 +9,7 @@ import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
 import { escapeText } from './prompts/tripPlanner.v5.js';
-import { matchStrength } from './placeMatch.js';
+import { matchStrength, withoutTwins } from './placeMatch.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
 
@@ -195,7 +195,8 @@ export async function runTool(
         { query: a.query, ...(near ? { bias: near } : {}), maxResults: 5 },
         { timeoutMs: ctx.budget.providerTimeoutMs() },
       );
-      const places = found.map((p) =>
+      // The same place twice (a mall and its own bus stop) is shown once.
+      const places = withoutTwins(found).map((p) =>
         registerPlace(ctx.state, { ...p, via: 'geocode', query: a.query }),
       );
       // Whether each name matches the words searched for is decided here, not by the model.

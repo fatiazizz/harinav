@@ -72,14 +72,44 @@ describe('vague names and sub-places', () => {
     const list = [
       place('Avalon Mall'),
       place('Avalon Mall Food Court'),
-      place('Tim Hortons'),
-      place('Tim Hortons'),
+      place('Tim Hortons', 'Water St', [], at(47.56, -52.71)),
+      place('Tim Hortons', 'Topsail Rd', [], at(47.52, -52.79)),
     ];
     expect(distinctPlaces(list).map((p) => p.name)).toEqual([
       'Avalon Mall',
       'Tim Hortons',
       'Tim Hortons',
     ]);
+  });
+  it('a bus stop named after a place is not that place (live CP7-review finding)', () => {
+    // Google returned the mall and the "Avalon Mall" bus stop, 81 m apart.
+    const mall = place('Avalon Mall', '48 Kenmount Rd', ['shopping_mall'], at(47.5606, -52.7498));
+    const stop = place(
+      'Avalon Mall',
+      'A1B',
+      ['bus_stop', 'transit_station'],
+      at(47.5612, -52.7505),
+    );
+    expect(distinctPlaces([mall, stop])).toEqual([mall]);
+    expect(distinctPlaces([stop, mall])).toEqual([mall]);
+    expect(
+      checkChoice({
+        userWords: 'Avalon Mall',
+        chosen: stop,
+        results: [mall, stop],
+        from: HERE,
+        pickedByUser: false,
+      }).ok,
+    ).toBe(true);
+  });
+  it('same name within a few hundred metres is one site; the first result is kept', () => {
+    const a = place('Signal Hill', 'Signal Hill Rd', ['tourist_attraction'], at(47.5701, -52.6819));
+    const b = place('Signal Hill', 'St. John’s', ['park'], at(47.5712, -52.6825));
+    expect(distinctPlaces([a, b])).toEqual([a]);
+  });
+  it('a bus stop alone is still a result (nothing else to prefer)', () => {
+    const stop = place('Avalon Mall', 'A1B', ['bus_stop'], at(47.5612, -52.7505));
+    expect(distinctPlaces([stop])).toEqual([stop]);
   });
   it('far-away results are not plausible for a vague local name', () => {
     const near = place('Airport A', '', [], at(47.61, -52.75));
@@ -157,8 +187,8 @@ describe('checkChoice', () => {
     expect(r).toMatchObject({ ok: false, reason: 'ambiguous', options: [avalon] });
   });
   it('two branches with the user\u2019s words: ask which one', () => {
-    const a = place('Tim Hortons', 'Kenmount Rd');
-    const b = place('Tim Hortons', 'Water St');
+    const a = place('Tim Hortons', 'Kenmount Rd', [], at(47.5615, -52.7531));
+    const b = place('Tim Hortons', 'Water St', [], at(47.5649, -52.7066));
     expect(
       checkChoice({
         userWords: 'Tim Hortons',

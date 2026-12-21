@@ -199,14 +199,51 @@ export function matchStrength(text: string, place: MatchablePlace): 'strong' | '
   return identity.some((w) => found(w, nameWords)) ? 'strong' : 'weak';
 }
 
+/** Same name, this close together: one site (e.g. a mall and its own entrance). */
+const SAME_SITE_M = 300;
+const TRANSIT = new Set([
+  'bus_stop',
+  'transit_stop',
+  'transit_station',
+  'train_station',
+  'subway_station',
+]);
+const transitOnly = (p: MatchablePlace) =>
+  p.types.length > 0 &&
+  p.types.every((t) => TRANSIT.has(t) || t === 'point_of_interest' || t === 'establishment');
+
 /**
- * Drops results that are only part of another result (a food court, entrance or
- * parking lot of the same mall): their name contains the other result's name.
+ * Search results that are the same place twice: a transit stop named after a place
+ * (the "Avalon Mall" bus stop) when the place itself is among the results, and
+ * results with the same name within a few hundred metres (one site; the first, as
+ * ranked by Google, is kept). Branches with the same name further apart are kept.
+ * Applied to every place search before the model sees the results.
+ */
+export function withoutTwins<T extends MatchablePlace>(places: T[]): T[] {
+  const names = places.map((p) => normalise(p.name));
+  return places.filter((p, i) => {
+    const twins = places
+      .map((q, j) => ({ q, j }))
+      .filter(({ j }) => j !== i && names[j] === names[i]);
+    if (transitOnly(p) && twins.some(({ q }) => !transitOnly(q))) return false;
+    return !twins.some(
+      ({ q, j }) =>
+        j < i &&
+        !(transitOnly(q) && !transitOnly(p)) &&
+        haversineMeters(q.location, p.location) <= SAME_SITE_M,
+    );
+  });
+}
+
+/**
+ * The genuinely different places among search results: twins removed (above), and a
+ * result that is only part of another (a food court, entrance or parking lot of the
+ * same mall: its name contains the other result's name) dropped.
  */
 export function distinctPlaces<T extends MatchablePlace>(places: T[]): T[] {
-  const names = places.map((p) => normalise(p.name));
-  // Two branches with the same name are different places and are both kept.
-  return places.filter(
+  const kept = withoutTwins(places);
+  const names = kept.map((p) => normalise(p.name));
+  return kept.filter(
     (_, i) =>
       !names.some(
         (other, j) =>

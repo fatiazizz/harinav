@@ -437,3 +437,22 @@ describe('R10 (live finding): “no driving trip” after the destination was fo
     expect(model.seen).toHaveLength(2);
   });
 });
+
+describe('live finding: a named place and its own bus stop are one place', () => {
+  it('“Avalon Mall” is not asked about; the model sees the mall only', async () => {
+    const geocode = call('geocode_place', { query: 'Avalon Mall', near: 'CURRENT_LOCATION' });
+    const model = new ScriptedModel([
+      tools(geocode),
+      (msgs) => {
+        const r = toolResult(msgs, geocode.id) as { candidates: { name: string }[] };
+        expect(r.candidates).toHaveLength(1);
+        return tools(
+          call('save_trip', proposal({ destination: { ref: 'place:1', label: 'Avalon Mall' } })),
+        );
+      },
+    ]);
+    const out = await run(model, 'Drive me to Avalon Mall, and stop for gas and then coffee.');
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    expect(out.plan.points.at(-1)!.placeId).toBe('ChIJfixture_avalon');
+  });
+});

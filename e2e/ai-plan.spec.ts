@@ -25,7 +25,8 @@ test.describe('AI planning (Capability A, live)', () => {
     const summary = page.locator('.summary');
     await expect(summary.getByText('Route summary')).toBeVisible({ timeout: 30_000 });
     await expect(summary.getByText(/10 min stop \(estimated\)/).first()).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Assumptions' })).toBeVisible();
+    // Start → gas → coffee → mall: three legs. (Assumptions vary by run and may be empty.)
+    await expect(summary.locator('.legs li')).toHaveCount(3);
 
     await page.getByRole('button', { name: 'Save trip for later' }).click();
     await expect(
@@ -38,7 +39,7 @@ test.describe('AI planning (Capability A, live)', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.getByLabel('Trip request').fill('Take me to the mall.');
+    await page.getByLabel('Trip request').fill('Head to the mall, and I need gas on the way.');
     await page.getByRole('button', { name: 'Plan with AI' }).click();
     const clarify = page.locator('.clarify');
     await expect(clarify.locator('.question')).toBeVisible({ timeout: 30_000 });
