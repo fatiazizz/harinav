@@ -5,19 +5,54 @@ proposes tool calls; the backend validates and runs allowlisted tools against Go
 calculates distances, ETA and feasibility deterministically, and saves a trip only after the user
 confirms. Registered users can opt in to trip history and a small set of structured preferences.
 
-> **Project status:** Phase 3, checkpoint CP4 (awaiting the owner's review). Implemented so far:
-> project skeleton, PostgreSQL schema with database-level safety rules, guest sessions, Google Maps
-> integration, the map, current location with a typed fallback, the **manual trip planner**, and
-> **AI trip planning** (Capability A): describe a trip in plain English; the agent looks places up,
-> routes, and proposes a plan with assumptions and deadline checks; nothing is saved until you
-> confirm. Also: clarification questions, retry from the failed step, and the manual planner as a
-> prefilled fallback. **Accounts** (register, sign in, sign out), trip history you can switch on or
-> off and delete, moving guest trips to your account only with your consent, and **saved route
-> preferences** (Capability D: opt-in, visible, editable, deletable). Rate limits and daily cost
-> caps; CI. **Live navigation** (CP7): start a saved trip; the route and arrival time are
-> recalculated from where you are, the next stop and remaining route are shown, the ETA refreshes
-> about every 15 s, and leaving the route triggers a new route that keeps your remaining stops in
-> order. Ending or cancelling the trip deletes the route and your positions.
+> **Project status:** CP8 preparation (all phases built; the CP7 review corrections and
+> enhancements are done). The repository stays private until the owner's final review.
+
+## Features
+
+- **Plan a trip in plain English (Capability A).** An AI agent looks places up, finds stops along
+  the route, routes, and proposes a plan with its assumptions. The backend validates every tool
+  call, checks that every named place is what you meant, and calculates distances, times, ETA and
+  deadline checks itself. Questions when something is ambiguous ("which mall?"); never a guess
+  and never a different place under your words.
+- **Plan it yourself.** Origin (your location or a place), up to 5 stops in your order, stop
+  times, avoid tolls/highways, an arrival time or trip-length limit; also the fallback when AI
+  planning fails, prefilled with what was found.
+- **Start navigation, or save the trip for later**, as separate choices. Live navigation in the
+  browser: ETA refreshed about every 15 s, next stop, Done/Skip, a new route when you leave the
+  route (keeping your stops in order), restored after a reload. Navigation keeps running while
+  you use the rest of the app.
+- **My trips:** saved plans (start any time, rename, plan again), the trip in progress, and
+  history (only if you turn it on).
+- **Privacy-aware memory (Capability D).** Accounts with history and preference memory both OFF
+  by default; four structured preferences you can see, change, turn off and delete; the plan
+  shows which were applied, overridden by your request, or not used. **Saved places** (Home,
+  Work, favourites) stored as Google place IDs and your own names only.
+- **Alternative routes** for direct trips (Google offers none for trips with stops).
+- Guest use without an account; moving guest trips to an account only with your consent.
+
+## Assessment scenarios demonstrated
+
+| Scenario | Where |
+|---|---|
+| Ambiguous request ("Head to the mall, and I need gas on the way") | AI planner asks which mall; TC-04 |
+| Constraint conflict (deadline cannot be met) | Both planners explain and offer options; TC-07 |
+| Untrusted content / prompt injection | TC-08, SECURITY_PRIVACY §6 |
+| Provider or model failure | Retry from the failed step; prefilled manual planner; TC-09 |
+| Personalisation control | Preferences panel; request overrides; TC-10, TC-11 |
+
+Test cases with expected and actual results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md#assessment-test-cases-dl-04).
+
+## Personal contribution and AI tools
+
+The project owner wrote the original requirements, chose Capabilities A and D, made every product
+and privacy decision (docs/DECISIONS.md), set up the Google Cloud and OpenAI projects and keys,
+reviewed each checkpoint, and personally tested the app (user acceptance testing at CP2, CP4 and
+CP7; findings and fixes in docs/TEST_REPORT.md). The code, tests and documents were written with
+**Claude Code** (Anthropic) as the AI coding assistant, directed and reviewed by the owner; every
+AI-assisted commit carries a `Co-Authored-By` line. The full record of who did what is in
+[docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md). *(Owner: review and adjust this paragraph in
+your own words before submission.)*
 
 | Document | Purpose |
 |---|---|
@@ -28,6 +63,10 @@ confirms. Registered users can opt in to trip history and a small set of structu
 | [docs/API.md](docs/API.md) | REST API reference with examples |
 | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | What was tested, how, and the actual results |
 | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) | How the OpenAI model was chosen; measured latency and cost |
+| [docs/REMAINING_CAPABILITIES.md](docs/REMAINING_CAPABILITIES.md) | Design notes for capabilities B, C, E–J |
+| [docs/TRACEABILITY.md](docs/TRACEABILITY.md) | Requirement → implementation → test → status |
+| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | Video script and recording checklist |
+| [docs/CP8_REVIEW.md](docs/CP8_REVIEW.md) | CP8 review pack: retrospectives, ID reconciliation, manual checklist |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Schedule and checkpoints |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Record of owner decisions and AI-assisted work |
 
@@ -69,8 +108,9 @@ npm run db:migrate
 npm run dev
 ```
 
-Open <http://localhost:5173>. Choose **My current location** (or type a starting point), add up to
-5 stops and a destination from the suggestions, then **Plan route** and **Confirm and save trip**.
+Open <http://localhost:5173>. Describe a trip in **Ask HariNav (AI)**, or use **Plan it myself**:
+choose **My current location** (or type a starting point), add up to 5 stops and a destination from
+the suggestions, then **Plan route**. Then choose **Start navigation** or **Save trip for later**.
 
 To test location without moving, use Chrome DevTools → ⋮ → More tools → **Sensors** →
 Location, and pick or type a position.
@@ -98,7 +138,7 @@ npm test                     # unit + integration tests (harinav_test database; 
 npm run typecheck            # TypeScript checks for server and client
 npm run test:live -w server  # LIVE Google + OpenAI tests with your real keys (about 6 Google calls, 4 OpenAI requests)
 npm run e2e                  # browser journeys with Playwright against the running app (live Google and OpenAI,
-                             # except e2e/planner-state.spec.ts, which mocks the API: no paid calls)
+                             # except planner-state, cp7-review and the mocked navigation test, which mock the API)
 ```
 
 Model comparison (live OpenAI, fixture maps, about USD 0.03 a run): `cd server && npx tsx eval/compareModels.ts`
@@ -109,12 +149,18 @@ Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 CI runs formatting, type checks and tests on every push (`.github/workflows/ci.yml`).
 
-## Known limitations (so far)
+## Known limitations
 
 - Accounts are active immediately after registration: email addresses are not verified, and there
   is no password reset or account deletion in this version (DEC-17).
-- Unfinished planning drafts live only in the open page: a reload, signing in or signing out starts
-  them again (saved trips are not affected).
+- Unfinished planning drafts live only in the open page: moving between views keeps them, but a
+  reload, signing in or signing out starts them again (saved plans are not affected).
+- Alternative routes are offered only for trips without stops (Google returns none with stops).
+  During navigation a new route after leaving the route is Google's recommended one.
+- Saved places are for signed-in users only. "Home" and "work" in an AI request are recognised
+  from fixed phrases ("take me home", "to work"); other wording may not be.
+- A saved plan from "my current location" keeps no position or route; it is planned again when you
+  start it. Saved plans do not keep an arrival time.
 - Guest trips you do not move to your account when you sign in are deleted with the guest session
   (24 h idle, 7 days at most).
 - Background location tracking is not reliable in a web app: keep the navigation page open
@@ -135,7 +181,7 @@ CI runs formatting, type checks and tests on every push (`.github/workflows/ci.y
   need. When the stops it picks would double back, the backend picks better ones from the same
   results and says so on the plan.
 - An AI plan's stops are the first good matches along the route, not a full detour optimisation.
-- Saved preferences are used by AI planning; the manual planner uses only the options you tick.
+- Saved preferences are used by AI planning; the manual planner uses only the options you set.
   Only four preferences exist (tolls, highways, usual stop time, fuel type).
 - The map uses Google's `DEMO_MAP_ID` unless `VITE_GOOGLE_MAPS_MAP_ID` is set.
 - See [docs/REQUIREMENTS_v1.1.md §7](docs/REQUIREMENTS_v1.1.md) for all deferred items.

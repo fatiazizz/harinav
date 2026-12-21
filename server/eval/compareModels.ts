@@ -72,6 +72,14 @@ const SCENARIOS = [
     check: (o: Outcome) =>
       o.status === 'awaiting_confirmation' && o.stops.join(',') === 'ev_charging',
   },
+  {
+    // The assessment's own constraint-conflict example (§5): three stops, 20 minutes.
+    id: 'assessment_conflict',
+    text: 'Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes.',
+    check: (o: Outcome) =>
+      (o.status === 'awaiting_confirmation' && o.feasibility === 'infeasible') ||
+      o.status === 'awaiting_clarification',
+  },
   // ---- CP7 review regressions (R01, R03, R10, R11)
   {
     // R01, the assessment's own example: "the mall" must be asked about, never guessed.
@@ -122,6 +130,7 @@ interface Outcome {
   destination?: string;
   userMinutes?: number | null;
   deadline?: string;
+  feasibility?: string;
   candidates: number;
   text: string;
 }
@@ -171,6 +180,7 @@ for (const c of CANDIDATES) {
             : `${d.kind} ${d.minutes}`
           : 'none';
         o.text = p.agent.assumptions.join(' ');
+        o.feasibility = p.agent.feasibility.status;
       } else if (outcome.status === 'awaiting_clarification') {
         o.candidates = outcome.candidates.length;
         o.text = outcome.question;
@@ -198,6 +208,7 @@ for (const c of CANDIDATES) {
         detail: {
           stops: o.stops,
           deadline: o.deadline,
+          feasibility: o.feasibility,
           userMinutes: o.userMinutes,
           text: o.text.slice(0, 160),
         },

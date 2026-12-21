@@ -357,6 +357,8 @@ precise enough" and the app says so.
 | Browser, mocked API (no OpenAI/Google) | `e2e/cp7-review.spec.ts` (6): R04 Home/Back/Close keep the draft; R02 deadline handed over and conflict blocks start/save; E02 route choice + R09 save with a name + E04 rename; E01 plan again; E03 saved places in place fields and panel; guests have no saved places. `navigation.spec.ts` mocked: leaving the navigation view keeps it running, banner returns. `planner-state.spec.ts` updated for the new buttons | **Passed** |
 | Browser, live Google | `guest-manual-plan` (2), `accounts` (3), `preferences` (3), `search-bias` (6), `navigation` live journey (now started directly from the plan) | **Passed** (one test locator corrected and re-run) |
 | Browser, live OpenAI + Google | `ai-plan.spec.ts` (2). First run found a defect (LF-03 below); after the fix: 2/2 | **Passed after fix** |
+| Live API check (Google, 1 Routes call) | Manual plan of a direct trip (synthetic start point in St. John's → Signal Hill) through the running server: `routeOptions` had 3 genuine routes (16.7 km / 21 min recommended; 13.8 km / 24 min; 21.0 km / 27 min), each alternative with a keep-to point | **Passed** |
+| AI evaluation, assessment example | "Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes." (2 runs): one asked for the destination (none given), one planned the three stops and reported the deadline as infeasible | Passed (both acceptable) |
 | Not run | Real driving test (not done, DEC-08). Owner's manual regression checklist (CP8 report) | Owner's step |
 
 ### CP7 review register
