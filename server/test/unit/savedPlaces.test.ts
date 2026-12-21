@@ -111,4 +111,61 @@ describe('saved places in the AI planner', () => {
     if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
     expect(out.plan.points.at(-1)!.displayName).toBe('Avalon Mall');
   });
+
+  it('CP8 §4B: “Take me from home to work” uses both saved places; no place ID or address reaches the model', async () => {
+    const model = new ScriptedModel([
+      (msgs) => {
+        const context = JSON.stringify(msgs);
+        expect(context).toMatch(/place:\d = <untrusted_saved_label>Home<\/untrusted_saved_label>/);
+        expect(context).toMatch(/place:\d = <untrusted_saved_label>Work<\/untrusted_saved_label>/);
+        expect(context).not.toMatch(/ChIJfixture_|47\.\d{3}|-52\.\d{3}/);
+        return tools(
+          call(
+            'save_trip',
+            proposal({
+              origin: { ref: 'place:1', label: 'home' },
+              destination: { ref: 'place:2', label: 'work' },
+            }),
+          ),
+        );
+      },
+    ]);
+    const out = await run('Take me from home to work', model, [HOME, WORK]);
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    expect(out.plan.points[0]!.placeId).toBe('ChIJfixture_home00001');
+    expect(out.plan.points.at(-1)!.placeId).toBe('ChIJfixture_work00001');
+  });
+
+  it('CP8 §4B: a custom favourite named in the request is used (explicit alias)', async () => {
+    const model = new ScriptedModel([
+      (msgs) => {
+        expect(JSON.stringify(msgs)).toContain(
+          '<untrusted_saved_label>My favorite coffee shop</untrusted_saved_label>',
+        );
+        return tools(
+          call(
+            'save_trip',
+            proposal({ destination: { ref: 'place:1', label: 'my favorite coffee shop' } }),
+          ),
+        );
+      },
+    ]);
+    const out = await run('Take me to my favorite coffee shop', model, [HOME, COFFEE]);
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    expect(out.plan.points.at(-1)!.placeId).toBe('ChIJfixture_cafe00001');
+  });
+
+  it('CP8 §4B: a request that names no saved place never uses one (nothing automatic)', async () => {
+    const model = new ScriptedModel([
+      (msgs) => {
+        const context = JSON.stringify(msgs);
+        expect(context).not.toMatch(/untrusted_saved_label|Saved places named/);
+        return tools(call('geocode_place', { query: 'Signal Hill', near: 'CURRENT_LOCATION' }));
+      },
+      tools(call('save_trip', proposal({ destination: { ref: 'place:1', label: 'Signal Hill' } }))),
+    ]);
+    const out = await run('Take me to Signal Hill', model, [HOME, WORK, GYM, COFFEE]);
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    expect(out.plan.points.map((p) => p.placeId)).not.toContain('ChIJfixture_home00001');
+  });
 });
