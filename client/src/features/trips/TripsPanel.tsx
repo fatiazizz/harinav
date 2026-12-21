@@ -164,9 +164,11 @@ export function TripDetail({
           : 'Cancelled trip';
   const retention =
     trip.status === 'planned'
-      ? session?.user
-        ? 'Kept until you delete it. Its route preview is removed after 30 days; the places stay.'
-        : 'Kept in this guest session (24 h of inactivity, 7 days at most).'
+      ? !session?.user
+        ? 'Kept in this guest session (24 h of inactivity, 7 days at most).'
+        : trip.retainInHistory
+          ? 'Kept until you delete it. Its route preview is removed after 30 days; the places stay.'
+          : 'Trip history is off, so this plan is kept only until you sign out.'
       : trip.status === 'active'
         ? null
         : 'Kept in your trip history without the route or your positions.';

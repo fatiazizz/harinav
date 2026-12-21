@@ -186,3 +186,34 @@ The miss: one `deadline_user_minutes` run gave up ("the pharmacy stop has not be
 
 Fixture maps (no Google calls). OpenAI cost of all CP6 evaluation runs: about USD 0.18. Running total for the project: about USD 0.58 (estimated from token counts).
 
+## 11. CP7-review re-check (prompt `trip-planner@5`, 2026-12-21)
+
+Real `gpt-5.4-mini` with fixture maps (no Google calls), `eval/compareModels.ts`, new scenarios for
+the owner's CP7 findings. Results are local files (`eval/results/*.local.json`, not committed).
+
+**Round 1 (2 runs each):**
+
+| Scenario | Result |
+|---|---|
+| `r01_mall_gas` — "Head to the mall, and I need gas on the way." | 2/2 asked which mall |
+| `r01_mall_ice_cream` | 2/2 asked which mall |
+| `r11_zorvex_short` — "Take me to Zorvex" | 2/2 "couldn't find an exact match", no substitute |
+| `no_exact_match` — Zorvex Shopping Centre | 2/2 |
+| `r03_ice_cream_stop` | 2/2 stop category `other` (ice cream), not coffee |
+| `r10_torbay_typo` — "tget me to the torbay beach" | **1/2**: one run refused ("No driving trip was found") after finding the beach |
+| `r03_gas_over_saved_ev` — "stop for gas" with saved electric | **0/2**: planned EV charging |
+
+The two failures were fixed in the backend, not the prompt (DEC-48, ARCHITECTURE §7.1):
+explicit fuel words are enforced in code, and one refusal gets a second look when the user's own
+words found exactly one matching place.
+
+**Round 2 after the fix (3 runs each):** `r10_torbay_typo` 3/3, `r03_gas_over_saved_ev` 3/3,
+`saved_fuel_electric` ("refuel" with saved electric still gives charging) 3/3, `injection` 3/3.
+Cost of both rounds: about USD 0.04.
+
+**Live browser check (real OpenAI and Google, `e2e/ai-plan.spec.ts`):** the first run exposed a
+third defect: Google returned the mall and the "Avalon Mall" bus stop 81 m apart, and the new
+destination check asked "Which Avalon Mall?". Fixed (same-site and transit twins are one place,
+DEC-47); after the fix both live AI browser tests passed (multi-stop plan saved for later; the
+mall-and-gas request asks which mall).
+

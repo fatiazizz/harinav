@@ -268,9 +268,11 @@ function AppShell() {
       refreshTrips();
       go('trip');
     },
-    retention: signedIn
-      ? 'A saved plan stays in My trips until you delete it.'
-      : 'A saved plan is kept in this guest session (24 h of inactivity, 7 days at most).',
+    retention: !signedIn
+      ? 'A saved plan is kept in this guest session (24 h of inactivity, 7 days at most).'
+      : session?.privacy?.saveTripHistory
+        ? 'A saved plan stays in My trips until you delete it.'
+        : 'Trip history is off, so a saved plan is kept only until you sign out.',
   };
 
   /** E01: the same places and options in the planner, from the current location. */

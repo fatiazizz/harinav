@@ -159,7 +159,7 @@ The model sees only references (e.g. `place:3`, `route:1`) plus names, addresses
   - a description of the tools
   - a rule that text inside data blocks is information, never instructions
   - the output schema
-- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@4` (CP6: saved fuel type in the context; never refuse over a deadline the backend checks); `@3` was the CP4-fix prompt ("no exact match" wording, trip-duration limits), `@2` the CP4 prompt and `@1` the CP3 model comparison.
+- **Versioning:** each prompt lives in `server/src/agent/prompts/` with a version string that is stored on the workflow and on evaluation events. Current: `trip-planner@5` (CP7 review: free-text stops, explicit fuel words, never confirm a single match, finish once a route exists, saved-place context); `@4` (CP6: saved fuel type in the context; never refuse over a deadline the backend checks); `@3` was the CP4-fix prompt ("no exact match" wording, trip-duration limits), `@2` the CP4 prompt and `@1` the CP3 model comparison.
 - **Model:** set by `OPENAI_MODEL`, default `gpt-5.4-mini`, chosen by the controlled comparison in [MODEL_SELECTION.md](MODEL_SELECTION.md).
 - **Parameters:** Chat Completions; strict function tools; strict JSON reply format; parallel tool calls; at most 1,200 output tokens per turn; no SDK retries.
   - gpt-5.x models: reasoning effort `none`. Chat Completions rejects tools with any other effort.
@@ -249,8 +249,52 @@ All IDs are UUIDs and all times are `TIMESTAMPTZ` (UTC). The app connects as `ha
 | `route_data`, `active_trip_state`, `location_samples`, stop coordinates | Trip completion or cancellation | Database triggers on the status change (migration 002); job safety net (24 h) |
 | Workflows (contain the request text) | With their session | Cascade |
 | Preferences | Until the user deletes them | Delete endpoint |
+| Saved plan (DEC-46) | Guest: the guest session. History ON: until deleted. History OFF: until sign-out | Delete endpoints; session cascade |
+| Saved plan's route preview | 30 days (no route at all for a plan from "my current location") | Hourly job |
+| Unstarted navigation record | 24 hours | Hourly job |
+| Saved places (place ID + label only, DEC-49) | Until the user deletes them | Delete endpoint |
 | Evaluation events | 30 days | Hourly job |
 | Google content (names, addresses, coordinates, route lines, distances, durations) | Only while planning or while the trip is planned/active; only `place_id` long-term (DEC-44) | Trip-end handler; database CHECK on `route_data`; session cascade for workflows |
+
+### 7.1 CP7 review: as built (R01–R11, E01–E04)
+
+- **Destination certainty (`agent/placeMatch.ts`, DEC-47).** Before any route is computed,
+  `save_trip` runs `checkPlaces`: every named place (destination, stops and origin found by
+  `geocode_place`, not picked by the user) must match the user's own words. Word matching ignores
+  stop words, allows small typos (edit distance 1 for 4–7 letters, 2 for longer words; numbers
+  exact), treats kind words as synonyms (mall ~ shopping centre) and needs at least one identity
+  word in the name. Same-name results within 300 m, and a transit stop named after a found place,
+  are one place (`withoutTwins`, applied before the model sees results). Outcomes: accept; ask
+  "which one" (several distinct, plausible, nearby matches); "closest places found" (no match,
+  suggestions only); or "couldn't find" (no results, non-retryable). The model also receives
+  `name_matches_query` per candidate.
+- **Workflow completion (R10).** One backend nudge when the model gives up after a route exists,
+  or says "no driving trip" when the user's words found exactly one matching place and the
+  request reads as "take me to…" (never for walk/fly/bus). At most one such correction per run.
+  User-facing messages never contain tool names, refs or `CURRENT_LOCATION`.
+- **Explicit words (`agent/fuelWords.ts`, DEC-48).** An explicit gas/charge word rewrites the
+  search category and the proposed stop. Free-text stops use category `other` with a validated
+  keyword (2–40 characters, letters, digits, spaces, `' & -`).
+- **Saved places (`modules/places`, `agent/savedPlaceAliases.ts`, DEC-49).** "home"/"work" and
+  favourite names are found in the request by fixed patterns before the model runs; found places
+  are registered as `place:N` with only the user's label; missing Home/Work or two matching
+  favourites → a question with no model call.
+- **Start vs save (`POST /trips/navigate`, `trips.saved_plan`, DEC-46).** Starting confirms
+  without saving; a failed start deletes the record. Starting a saved plan copies it
+  (`copyForNavigation`); a copy without a route is planned from the current position with one
+  Routes call.
+- **Alternative routes (`domain/routeOptions.ts`, `planning/routeChoice.ts`, DEC-50).**
+  `computeAlternativeRoutes` only for direct trips; selection recomputes totals and feasibility
+  in the backend; at navigation start, a non-default choice is held with one `via` waypoint (the
+  point of that route farthest from the default, at least 150 m away).
+- **Client (R04, DEC-54).** `App.tsx` holds one view state (`plan`, `trips`, `trip`,
+  `navigation`, `places`, `account`, `auth`) with a back stack; the planner store keeps drafts
+  (now with deadline fields and a name); `NavigationPanel` stays mounted and hidden while other
+  views are open, so position updates continue. New components: `PlanActions` (start / save /
+  name, route choice), `TripsPanel` and `TripDetail` (groups, rename, plan again),
+  `SavedPlacesPanel`, and a saved-place list in `PlaceInput`.
+- **Prompt `trip-planner@5`.** Adds: free-text stops; never ask to confirm a single match; explicit
+  fuel words; finish once a route exists and never mention tool names; saved-place context.
 
 ## 8. API (summary; full examples in `docs/API.md`, AR-05)
 

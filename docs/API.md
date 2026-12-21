@@ -198,7 +198,9 @@ Request:
     { "placeId": "ChIJ…", "label": "groceries", "category": "grocery", "durationMinutes": 20 }
   ],
   "avoidTolls": false,
-  "avoidHighways": false
+  "avoidHighways": false,
+  "deadline": { "kind": "clock", "time": "17:30", "day": "today" },
+  "timeZone": "America/St_Johns"
 }
 ```
 
@@ -211,6 +213,8 @@ Request:
 | `stops` | 0–5 items, routed **in this order** (DEC-24) |
 | `category` | `coffee`, `gas_station`, `ev_charging`, `pharmacy`, `grocery`, `fast_food`, `restaurant`, `atm`, `other` (default) |
 | `durationMinutes` | optional integer 1–240; otherwise the estimate for the category (DEC-26) |
+| `deadline` | optional (R02, DEC-53; same meaning as DEC-45): `{kind:"clock", time:"HH:MM", day:"today"\|"tomorrow"}`, `{kind:"relative", minutes 1–1440}` (arrive within, counted from now) or `{kind:"duration", minutes 1–1440}` (trip length); `null` = none. A clock time already past → `422 invalid_deadline` |
+| `timeZone` | the user's IANA time zone, used to read a clock deadline; invalid → `400`; default `UTC` |
 | unknown fields | rejected (400) |
 
 Response `201`:
@@ -247,7 +251,21 @@ Response `201`:
 - `trafficAware: false` means Google's traffic-aware routing was unavailable and a plain route was
   used; the UI says so (DEC-27).
 - Planning again in the same session replaces the previous unconfirmed manual plan.
-- Errors: `400` validation, `422 place_not_found` / `route_not_possible`, `503 maps_unavailable`.
+- With a deadline, the plan also has `deadline` and `feasibility` (`no_deadline`, `feasible` with
+  `spareMinutes`, or `infeasible` with `shortByMinutes`), computed by the same code as AI plans.
+- For a **direct trip** (no stops) the plan may have `routeOptions` (up to 3 genuine Google routes,
+  `isDefault` marks Google's recommendation) and `selectedRoute` (E02, DEC-50). Google returns no
+  alternatives when there are stops.
+- Errors: `400` validation, `422 place_not_found` / `route_not_possible` / `invalid_deadline`,
+  `503 maps_unavailable`.
+
+### `POST /api/workflows/:id/route` — choose another route (E02)
+
+`{ "index": 1, "timeZone": "America/St_Johns" }` (index 0–3). For a plan awaiting confirmation (AI
+or manual) that has `routeOptions`. Distance, driving time, ETA and the deadline check are
+recomputed by the backend from the stored option: **no Google call**. `200 { "plan": … }`;
+`409 route_not_selectable` if there is no such option or the plan is no longer waiting; `404` for
+another session's plan.
 
 ### `POST /api/trips/plan` — AI planning (Capability A)
 
@@ -351,31 +369,54 @@ The state of a plan: the caller's own session or account only; otherwise `404`.
 
 ## Trips
 
-### `POST /api/trips` — confirm a plan
+### `POST /api/trips` — save a plan for later (R09, DEC-46)
 
-The only way a trip is created (explicit confirmation, DEC-22).
+Keeps a reusable **saved plan**. It does not start navigation (for that, see `POST
+/api/trips/navigate`). `save_trip` from the AI only proposes (DEC-22); this explicit request is
+what saves.
 
 ```json
-{ "workflowId": "2f6d…" }
+{ "workflowId": "2f6d…", "name": "Saturday errands" }
 ```
+
+`name` is optional (E04): 1–60 characters, plain single-line text, no `<` `>`.
+A saved plan never keeps a deadline. A plan from "my current location" is saved **without its
+route or the user's position**; its route is recalculated when it is started.
 
 `201` with the new trip. **Idempotent:** confirming the same plan again returns the same trip with
 `200`, never a duplicate. `404` if the plan is not the caller's; `409 plan_not_confirmable` if it is
 no longer waiting for confirmation; `409 deadline_conflict` if an AI plan still misses the user's
 arrival time (the user must pick an option first, FR-22).
 
-Where the trip is kept: guest → the guest session; registered user with history ON → their
-history; registered user with history OFF → only until the session or trip ends (DEC-33).
+Where a saved plan is kept: guest → the guest session; registered user with history ON → until
+they delete it; registered user with history OFF → until the session ends (DEC-33). Its route
+preview is cleared after 30 days.
 
 ### `GET /api/trips`
 
-The caller's trips, newest first (summary fields only, no route data).
+The caller's trips, newest first (summary fields only, no route data): saved plans
+(`status: planned`, `savedPlan: true`), the trip in progress (`active`) and kept history
+(`completed`/`cancelled`). Unstarted navigation records are not listed.
+
+### `PATCH /api/trips/:id` — rename (E04)
+
+`{ "customName": "Sunday lookout" }`, or `null` for the default title. Same rules as `name`
+above. Changes nothing else and calls no external service. `200 { "trip": … }`; `404` for other
+people's trips.
+
+### `GET /api/trips/:id/replan` — plan this trip again (E01, DEC-52)
+
+`200 { "draft": { "origin": {"kind":"current"}, "destination": {placeId, label, displayName,
+secondaryText}, "stops": [ {…, category, minutes} ], "avoidTolls", "avoidHighways", "name" } }`.
+Place IDs and the user's labels only: no coordinates, route or deadline. `minutes` only where the
+user had set them. Nothing is planned; the client fills its manual planner with it.
 
 ### `GET /api/trips/:id`
 
 ```json
 { "trip": {
   "id": "e5e5…", "status": "planned", "retainInHistory": false,
+  "savedPlan": true, "customName": null, "title": "Current location → Signal Hill",
   "originLabel": "Current location", "destinationLabel": "Signal Hill",
   "options": { "avoidTolls": false, "avoidHighways": false },
   "plannedStopMinutes": 10, "measuredDistanceMeters": null, "distanceQuality": null,
@@ -415,8 +456,14 @@ deleted, and `kept` is `false`; the answer still carries the final summary.
 No AI is involved. Every answer is `{ "navigation": NavigationView }`. Other people's trips are
 `404`. Coordinates are never logged.
 
+- `POST /api/trips/navigate` `{ workflowId, location: { lat, lng, accuracyM } }` (R09, DEC-46):
+  **Start navigation** straight from a plan awaiting confirmation. This is the user's
+  confirmation; no saved plan is kept. A repeated call returns the same navigation. If navigation
+  cannot start, nothing is left behind and the plan can be started or saved again. `201`.
 - `POST /api/trips/:id/start` `{ location: { lat, lng, accuracyM } }`: starts navigation from a
-  **planned** trip. The route and ETA are recalculated from this position through the stops in
+  **saved plan**: a fresh copy is navigated and the saved plan stays (its `tripId` in the answer
+  is the copy's). If the user chose another route (E02) for a direct trip, it is kept with one
+  pass-through point; reroutes use Google's default route. The route and ETA are recalculated from this position through the stops in
   their planned order (one Routes call). The deadline is fixed now: a clock deadline keeps its
   time; a relative window ("in 40 minutes") and a trip-length limit are counted from this moment
   and do not move afterwards (DEC-45). `400` without a location; `422 location_inaccurate` if
@@ -502,6 +549,24 @@ Planning never saves a preference: "no tolls" in a request applies to that plan 
 preferences are used by AI planning only while the switch is ON and the preference is on; the plan's
 `agent.appliedPreferences` lists what was used (`source: "saved"` or `"request"`, with `overrides`
 when the request replaced a saved value), and the confirmed trip keeps that list.
+
+### Saved places (E03, DEC-49)
+
+Signed-in users only (guests `401`); other users' places are `404`. Only the Google place ID and
+the user's own label are stored.
+
+- `GET /api/account/places` → `{ places: [ { id, kind: "home"|"work"|"favorite", label, placeId,
+  updatedAt } ] }` (Home, Work, then favourites by name).
+- `POST /api/account/places` `{ kind: "home"|"work", placeId }` or `{ kind: "favorite", label,
+  placeId }` → `201 { place }`. Label 1–40 characters, plain text, not "home" or "work".
+  `409 saved_place_exists` for a second Home/Work or a duplicate name; at most 20 places.
+- `PATCH /api/account/places/:id` `{ label?, placeId? }` → `{ place }` (Home and Work keep their
+  labels).
+- `DELETE /api/account/places/:id` → `204`.
+
+In an AI request, a saved place is used only when named ("take me home", a favourite's name). The
+model sees a reference and the label, never an address. Home or Work not saved, or a name
+matching two favourites → a question before any model call.
 
 ### Guest trips after sign-in (FR-03, DEC-18)
 

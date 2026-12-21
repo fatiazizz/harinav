@@ -1,19 +1,21 @@
 # HariNav — Security and Privacy Note
 
-**Status:** Draft, started in Phase 0 (2026-12-20). Completed as deliverable DL-06 on 2026-12-22.
-Sections marked *(planned)* describe approved design that is not implemented yet.
+**Status:** Deliverable DL-06. Started in Phase 0 (2026-12-20); updated for the CP7 review
+corrections and enhancements (§8c). Everything listed here is implemented unless marked otherwise.
 
 ## 1. Data we collect
 
 | Data | Who | Why | Where |
 |---|---|---|---|
 | Session token (hash only) | Everyone | Keep the user's trip during a visit | `sessions` |
-| Email and password hash (Argon2id) *(planned)* | Registered users | Login | `users` |
+| Email and password hash (Argon2id) | Registered users | Login | `users` |
 | Privacy choices (default OFF) | Registered users | Consent for history and memory | `privacy_settings` |
 | Request text | Everyone, while planning | Interpreting the trip | `workflow_states` (deleted with the session) |
-| Trip labels, stop order, timestamps | Trip owners | Plan, navigate, history (if enabled) | `trips`, `trip_stops` |
-| Precise GPS *(planned)* | During an active trip | Off-route detection and ETA | `location_samples` (last 3, deleted at trip end) |
-| Preferences (4 typed keys) *(planned)* | Registered users with memory ON | Personalisation | `user_preferences` |
+| Trip labels, stop order, timestamps | Trip owners | Plan, navigate, saved plans, history (if enabled) | `trips`, `trip_stops` |
+| Trip names (optional, user text) | Trip owners | Recognise a saved plan or trip (E04) | `trips.custom_name`, deleted with the trip |
+| Saved places: Google place ID + the user's label | Registered users who add them | Home, Work, favourites (E03) | `saved_places`, until the user deletes them |
+| Precise GPS | During an active trip | Off-route detection and ETA | `location_samples` (last 3, deleted at trip end) |
+| Preferences (4 typed keys) | Registered users with memory ON | Personalisation | `user_preferences` |
 | Quality metrics | System | Latency, cost, reliability | `evaluation_events` (no user ID, text or coordinates) |
 
 **Never collected:** free-text preferences, sensitive traits, background location, location history.
@@ -67,7 +69,12 @@ The terms that apply to us are for non-EEA billing addresses.
 
 See ARCHITECTURE §7. Summary:
 - Guest data: 24 h idle / 7 days at most.
-- Trips with history OFF: until the trip ends.
+- Trips with history OFF: until the trip ends (or the session ends, for a saved plan).
+- Saved plans (DEC-46): guest → the guest session; history ON → until the user deletes them;
+  history OFF → until sign-out. Never a deadline or the user's GPS position; the route preview is
+  cleared after 30 days.
+- Unstarted navigation records (a start that never happened): 24 hours.
+- Saved places (DEC-49): until the user deletes them.
 - Live location and route data: until the trip ends.
 - Preferences and saved history: until the user deletes them.
 - Evaluation metrics: 30 days.
@@ -214,6 +221,31 @@ evidence for each:
 - **Cost safety:** a reroute is at most once a minute per trip, updates under 5 s apart are
   ignored, and Routes calls count against the daily cap.
 
+## 8c. CP7 review: saved plans, saved places, names, matching (R09, R11, E01–E04)
+
+- **Start vs save (DEC-46).** Starting navigation keeps no reusable plan; history follows DEC-33
+  unchanged. Saving is a separate explicit action. The AI's `save_trip` only proposes.
+- **Saved plans hold the minimum.** A plan saved from "my current location" keeps no coordinates
+  and no route (it is recalculated at start); no deadline is kept; Google content in a saved plan
+  (route preview) is operational and cleared after 30 days.
+- **Saved places (DEC-49).** Only the place ID, which Google allows to be kept, and the user's
+  own label. Never inferred: created only by the user. Used only when the user picks or names one.
+  The AI sees `place:N = <untrusted_saved_label>Label</untrusted_saved_label>`, marked as
+  untrusted user text, and never an address or coordinates. Guests: `401`; other accounts: `404`
+  (tested). They work while preference memory is off, because they are explicit data used only on
+  explicit request (owner to confirm at CP8); memory OFF still blocks every automatic use of
+  stored preferences.
+- **Trip names (DEC-51).** User text, 1–60 characters, control characters and `< >` rejected; shown
+  as text (React escapes it); deleted with the trip.
+- **Plan again (DEC-52).** Copies place IDs and labels only; no coordinates, route or deadline.
+- **Destination matching (DEC-47).** A fictional name is never silently replaced by a real place;
+  the backend checks every named place against the user's words before any route is computed.
+- **Explicit words win (DEC-48).** "Gas" vs "charge" in the user's words is enforced in code, so
+  a stored preference cannot override what the user asked for in this trip.
+- **Known limitation:** request rate limits (including sign-up) are kept in the server's memory
+  (single process) and reset on restart; the daily cost caps are stored in the database and
+  persist (ARCHITECTURE §8).
+
 ## 9. Retention clean-up job (NFR-02, CP5)
 
 `server/src/jobs/cleanup.ts` runs at server start and then every hour. It deletes:
@@ -221,7 +253,10 @@ evidence for each:
   a signed-in session's history-OFF trips and workflows;
 - ended trips that are not kept in history (safety net for DEC-33);
 - location samples older than 24 hours (safety net);
-- evaluation events older than 30 days.
+- evaluation events older than 30 days;
+- planned trips that are not saved plans (a navigation start that never happened) after 24 hours;
+- the route preview (`route_data`) of saved plans older than 30 days (the plan's places and labels
+  stay).
 
 It never deletes history-ON trips, preferences or the daily usage counters (cost records). Each
 step is a single statement, safe to repeat; the log records counts only. Verified by an

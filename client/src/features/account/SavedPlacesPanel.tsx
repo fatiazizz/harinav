@@ -64,8 +64,8 @@ export function SavedPlacesPanel({ places, onChanged }: Props) {
       <p className="muted small">
         Pick a saved place in any place field, or name it in your request (“take me home”). HariNav
         keeps only Google’s place ID and the name you choose; never an address or coordinates. Saved
-        places are used only when you choose them, whether or not preference memory is on, and are
-        deleted with your account data.
+        places are used only when you choose them, whether or not preference memory is on, and you
+        can delete them at any time.
       </p>
 
       <ul className="saved-places__list">
