@@ -452,6 +452,44 @@ publication to remove private working documents and confidential assessment word
 this report are the rewritten ones. CI ran on the original commits, whose code is identical apart
 from paraphrased test-input sentences; the rewritten final commit passed CI again.
 
+### 2026-12-21 — Navigation testing and field validation (after repository sanitization)
+
+HariNav's navigation functionality was evaluated using controlled browser geolocation testing,
+automated integration tests, and live Google Maps Platform API calls. Browser geolocation overrides
+and deterministic coordinate sequences were used to reproduce navigation scenarios without
+requiring physical vehicle movement; these positions are simulated location data. Due to the
+laptop-based development environment, mobile connectivity constraints, and the assessment
+timeframe, real-world driving tests were not conducted. Real-world GPS accuracy, mobile network
+variability, and navigation performance during actual vehicle movement remain areas for future
+field validation.
+
+**Controlled browser geolocation test (live Google), run twice on 2026-12-21 after the history
+rewrite, same code as the final commit.** A Playwright-controlled Chromium browser used the real UI
+of the running development app; positions were set with the browser's geolocation override (the
+mechanism behind Chrome DevTools → Sensors), accuracy ±10 m, St. John's public places, synthetic
+start point. Each run made 3 live Routes calls (plan, start, reroute).
+
+| Step | Expected | Result (both runs) |
+|---|---|---|
+| Manual plan: start → The Rooms (5 min) → Johnson Geo Centre (5 min) → Signal Hill National Historic Site, "Arrive within 40 minutes" | Route, stop times, deadline check | 5.3 km, 15 min driving + 10 min stops; on time |
+| Start navigation | Route recalculated from the position; deadline fixed from the departure | "Navigation started…"; deadline fixed, 15 min to spare |
+| Position on leg 1 | ETA and remaining time refreshed | ETA and spare time updated (2–3 min earlier, because the simulated position jumps ahead faster than a car) |
+| Position at The Rooms | Arrival detected | "You have arrived at The Rooms", stop marked "you are here" |
+| Position on leg 2 | Stop left, next stop | "Next Johnson Geo Centre"; The Rooms no longer listed |
+| Position about 450 m off the route | Off-route count 1, 2, 3 of 3 (one update about every 15 s), then a new route | "1 of 3", "2 of 3", then "New route from where you are, keeping your remaining stops in the same order" about 45 s after the move |
+| After the reroute | Remaining stops and order kept; deadline unchanged | Johnson Geo Centre → Signal Hill; same deadline time |
+| End trip | Trip ended; guest trip not kept; route and positions deleted | "Trip completed. It was not kept…" |
+
+An earlier exploratory run with a different second stop found that the scenario's coordinates must
+lie on the route the app actually calculates (a point on a different road was correctly reported
+as off route), and that the ETA shown *while* off route, before the reroute, is estimated against
+the old route and can be temporarily too early (README "Known limitations"). Earlier live
+navigation results (CP7, CP8 browser suite) remain as reported above; they were not repeated
+except for this scenario.
+
+**Not performed:** real-world field validation (driving with a phone). **Pending:** the project
+owner's personal acceptance run of the same scenario with Chrome DevTools.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

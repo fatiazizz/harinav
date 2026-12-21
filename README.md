@@ -118,7 +118,9 @@ choose **My current location** (or type a starting point), add up to 5 stops and
 the suggestions, then **Plan route**. Then choose **Start navigation** or **Save trip for later**.
 
 To test location without moving, use Chrome DevTools → ⋮ → More tools → **Sensors** →
-Location, and pick or type a position.
+Location, pick or type a position, and set **Accuracy** to 100 or less (for example 10): DevTools
+reports ±150 m by default, and HariNav does not use positions less precise than ±100 m. Positions
+set this way are simulated location data.
 
 ## Environment variables
 
@@ -165,6 +167,35 @@ and the other browser specs need a real Google server key and browser key; `ai-p
 the model comparison also need an OpenAI key. A fresh clone without keys installs, migrates,
 builds, passes `npm test` and starts; planning then answers `503 maps_not_configured`.
 
+## Navigation Testing and Field Validation
+
+HariNav's navigation functionality was evaluated using controlled browser geolocation testing,
+automated integration tests, and live Google Maps Platform API calls.
+
+Browser geolocation overrides and deterministic coordinate sequences were used to reproduce
+navigation scenarios without requiring physical vehicle movement. The positions used in these
+tests are simulated location data.
+
+This approach provided a repeatable testing environment for evaluating navigation behavior under
+controlled conditions.
+
+Due to the laptop-based development environment, mobile connectivity constraints, and the
+assessment timeframe, real-world driving tests were not conducted.
+
+Real-world GPS accuracy, mobile network variability, and navigation performance during actual
+vehicle movement remain areas for future field validation.
+
+| Kind of testing | What it covers | Uses live APIs? |
+|---|---|---|
+| Automated unit tests | Off-route distance, consecutive-update rule, reroute interval, arrival and leaving, ETA, deadlines, distance measurement | No |
+| Automated integration tests | Start, follow, reroute, skip, end, clean-up and ownership through the API, with mocked Google | No (mocked) |
+| Mocked browser tests | What the navigation screen shows (resume, reroute, deadline and skip messages) | No (mocked API) |
+| Controlled browser geolocation tests | A real browser with a scripted position sequence: plan with two stops, start, move along the route, arrive at a stop, leave the route, reroute, end | **Yes** (Google Places and Routes) |
+| Personal manual acceptance testing | The project owner's own checks in Chrome with DevTools locations | Yes |
+| Real-world field validation | Driving with a phone | **Not performed** |
+
+Details and results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+
 ## Known limitations
 
 - Accounts are active immediately after registration: email addresses are not verified, and there
@@ -184,8 +215,10 @@ builds, passes `npm test` and starts; planning then answers `503 maps_not_config
 - Background location tracking is not reliable in a web app: keep the navigation page open
   (foreground only, DEC-31). There is no voice guidance or turn-by-turn instruction list.
 - To try navigation without driving, use Chrome DevTools → More tools → Sensors → Location to set
-  a position (and, if the panel offers it, an accuracy of ±100 m or better); positions less
-  precise than ±100 m are not used. There is no built-in simulator (DEC-08).
+  a position with an **Accuracy** of 100 or less (DevTools' default of 150 is rejected); positions
+  less precise than ±100 m are not used. There is no built-in simulator (DEC-08).
+- While the user is off the route and before the new route is calculated, the ETA is estimated
+  against the old route and can be temporarily inaccurate; it is corrected by the reroute.
 - The navigation ETA is an estimate from the route's driving time and your stop times; it is
   not live traffic re-checked on every update.
 - Trip history and saved plans store Google's place ID and your label, not Google's place name,
