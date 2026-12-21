@@ -8,7 +8,7 @@ import {
 import { ProviderError } from '../integrations/maps/providerErrors.js';
 import type { LatLng, MapsProvider, Waypoint } from '../integrations/maps/types.js';
 import type { PlanningBudget } from './budget.js';
-import { escapeText } from './prompts/tripPlanner.v5.js';
+import { escapeText } from './prompts/tripPlanner.v6.js';
 import { matchStrength, withoutTwins } from './placeMatch.js';
 import type { ToolArgs } from './schemas.js';
 import type { z } from 'zod';
@@ -61,6 +61,14 @@ export interface AgentState {
   /** Places offered in the last question to the user, and those the user has answered about. */
   offeredRefs?: string[];
   answeredRefs?: string[];
+  /** CP8-UAT-04: places Google found no driving route to (never used again)… */
+  unroutable?: string[];
+  /** …route requests that failed (never sent again)… */
+  failedRoutes?: string[];
+  /** …and places that are already part of a route that worked. */
+  routedRefs?: string[];
+  /** CP8-UAT-01: the request was only a place name (its destination). */
+  placeOnly?: boolean;
 }
 
 export const emptyState = (): AgentState => ({
@@ -316,6 +324,8 @@ export async function runTool(
         trafficAware: route.trafficAware,
       };
       ctx.state.routes.push(entry);
+      const routed = [a.origin, ...a.stops, a.destination].filter((r) => r !== 'CURRENT_LOCATION');
+      ctx.state.routedRefs = [...new Set([...(ctx.state.routedRefs ?? []), ...routed])];
       return {
         result: {
           ref: entry.ref,

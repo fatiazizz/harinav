@@ -97,7 +97,7 @@ export async function migrateGuestTrips(
     await client.query(
       `UPDATE trips
           SET session_id = NULL, user_id = $2, retain_in_history = $3,
-              ephemeral_session_id = CASE WHEN $3 THEN NULL ELSE $4::uuid END,
+              ephemeral_session_id = CASE WHEN $3 OR saved_plan THEN NULL ELSE $4::uuid END,
               updated_at = now()
         WHERE id = ANY($1::uuid[])`,
       [tripIds, userId, retain, session.id],

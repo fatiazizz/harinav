@@ -99,6 +99,10 @@ const RoutesResponse = z.object({
 });
 
 const DetailsResponse = z.object({ location: LatLngSchema });
+const NameResponse = z.object({
+  displayName: z.object({ text: z.string().max(300) }).optional(),
+  formattedAddress: z.string().max(500).optional(),
+});
 
 const ErrorBody = z.object({
   error: z.object({ status: z.string().optional(), message: z.string().optional() }),
@@ -298,6 +302,21 @@ export class GoogleMapsProvider implements MapsProvider {
       opts,
     );
     return toLatLng(this.parse(DetailsResponse, json).location);
+  }
+
+  async placeName(
+    input: { placeId: string },
+    opts?: CallOptions,
+  ): Promise<{ name: string; address: string }> {
+    const json = await this.request(
+      'places_details',
+      `${PLACES_BASE}/places/${encodeURIComponent(input.placeId)}`,
+      'displayName,formattedAddress',
+      undefined,
+      opts,
+    );
+    const p = this.parse(NameResponse, json);
+    return { name: p.displayName?.text ?? '', address: p.formattedAddress ?? '' };
   }
 
   // ---------------------------------------------------------------- HTTP

@@ -4,7 +4,7 @@ import { BudgetExhausted, PlanningBudget } from './budget.js';
 import { finalisePlan, type AgentTripPlan, type AppliedPreference } from './finalise.js';
 import type { ModelAdapter, ModelMessage, ModelToolCall, ModelUsage } from './modelAdapter.js';
 import { estimateCostUsd } from './pricing.js';
-import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v5.js';
+import { PROMPT_VERSION, SYSTEM_PROMPT, userRequestBlock } from './prompts/tripPlanner.v6.js';
 import {
   FINAL_ANSWER_JSON,
   FinalAnswerSchema,
@@ -24,9 +24,21 @@ import {
   type StepRecord,
 } from './tools.js';
 import { enforceFuelStop, looksLikeDrivingRequest } from './fuelWords.js';
-import { checkChoice, groundedIn, isKindOnly, mentionedIn } from './placeMatch.js';
+import { placeOnlyRequest } from './requestShape.js';
+import {
+  checkChoice,
+  exactMatch,
+  groundedIn,
+  isKindOnly,
+  matchStrength,
+  mentionedIn,
+} from './placeMatch.js';
+import { haversineMeters } from '../domain/geo.js';
 
 export const MAX_TURNS = 6;
+
+/** A place only similar to the user's words this far away is confirmed first (CP8-UAT-04). */
+export const FAR_SIMILAR_M = 200_000;
 
 /**
  * Marks messages written by HariNav's own code. User text only ever appears
@@ -174,6 +186,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   // ---------------------------------------------------------------- context
   let savedQuestion: { question: string; candidates: PlaceEntry[] } | null = null;
   if (input.mode.kind === 'initial') {
+    state.placeOnly = placeOnlyRequest(input.mode.text);
     const aliases = input.savedPlaces;
     const savedRefs: { ref: string; label: string }[] = [];
     // A saved place gets a ref like any verified place; the model sees only its label.
@@ -230,6 +243,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
           clarifications: [],
           savedFuelType: savedFuelType(input.savedPreferences),
           savedPlaces: savedRefs,
+          placeOnly: state.placeOnly,
         }),
       },
     ];
@@ -438,6 +452,24 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
       }
     }
     const key = `${name}:${JSON.stringify(v.args)}`;
+    if (name === 'compute_route') {
+      // CP8-UAT-04: a route Google already could not find is never asked for again.
+      const a = v.args as RouteArgs;
+      const known = [a.origin, ...a.stops, a.destination].find((r) =>
+        (state.unroutable ?? []).includes(r),
+      );
+      if ((state.failedRoutes ?? []).includes(key) || known) {
+        const s = step(name);
+        s.status = 'failed';
+        s.error = 'no_route';
+        s.summary = 'Not repeated: no driving route was found for this place before';
+        answer(call, {
+          error: 'no_route',
+          message: `No driving route exists for ${known ?? 'these places'}. Do not use it again: ask the user for a different place.`,
+        });
+        return null;
+      }
+    }
     const s = step(name);
     if (key in state.cache) {
       // Already succeeded in this workflow: reuse, never repeat (FR-24).
@@ -474,6 +506,19 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         return null;
       }
       if (
+        name === 'compute_route' &&
+        err instanceof ProviderError &&
+        (err.kind === 'not_found' || err.kind === 'invalid_request')
+      ) {
+        await record({ type: 'tool_call', tool: name, success: false, errorCode: err.kind });
+        state.failedRoutes = [...(state.failedRoutes ?? []), key];
+        answer(call, {
+          error: 'no_route',
+          message: 'No driving route exists for these places. The user is being asked.',
+        });
+        return routeFailure(v.args as RouteArgs, s);
+      }
+      if (
         err instanceof ProviderError &&
         (err.kind === 'not_found' || err.kind === 'invalid_request')
       ) {
@@ -502,6 +547,19 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (!v) return null;
     if (usesUnseenRef(call)) return null;
     proposed = v.args as SaveTripArgs;
+    if (state.placeOnly && input.currentLocation && proposed.origin.ref !== 'CURRENT_LOCATION') {
+      // CP8-UAT-01: a request that is only a place name goes to that place from here.
+      const s = step('save_trip');
+      s.status = 'failed';
+      s.error = 'place_is_destination';
+      s.summary = 'Refused: the place you named is where you are going (corrected automatically)';
+      answer(call, {
+        error: 'place_is_destination',
+        message:
+          'The request is only a place name, so that place is the destination and the origin is CURRENT_LOCATION. Propose the plan again that way.',
+      });
+      return null;
+    }
     // R03: a fuel stop is the kind the user named, never the other kind.
     proposed = {
       ...proposed,
@@ -568,12 +626,14 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         err instanceof ProviderError &&
         (err.kind === 'not_found' || err.kind === 'invalid_request')
       ) {
-        s.error = err.kind;
-        s.summary = 'No driving route for this plan';
-        return fail(
-          'route_not_possible',
-          false,
-          'A driving route could not be found for these places.',
+        answer(call, { error: 'no_route' });
+        return routeFailure(
+          {
+            origin: proposed.origin.ref,
+            stops: proposed.stops.map((x) => x.ref),
+            destination: proposed.destination.ref,
+          },
+          s,
         );
       }
       s.error =
@@ -593,6 +653,7 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
   let genericRedirected = false;
   let progressRedirected = false;
   let matchRedirected = false;
+  let placeRedirected = false;
   let autoNote: string | null = null;
 
   const userText = input.userText;
@@ -609,6 +670,8 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     if (refs.length !== 1) return null;
     const p = state.places.find((x) => x.ref === refs[0]);
     if (!p || p.via !== 'geocode' || !p.query || !groundedIn(p.query, userText)) return null;
+    // Only an exact name with no known routing problem is confirmed for the user (CP8-UAT-04).
+    if (!exactMatch(p.query, p) || (state.unroutable ?? []).includes(p.ref)) return null;
     const check = checkChoice({
       userWords: p.query,
       chosen: p,
@@ -639,6 +702,63 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     address: p.address,
   });
 
+  /** The user-facing question for a place Google found no driving route to. */
+  const noRouteQuestion = (p: PlaceEntry) => ({
+    question:
+      `I found ${p.name}${p.address ? ` (${p.address})` : ''}, but no driving route to it ` +
+      'could be found, so it may not be the place you meant. ' +
+      'Please choose another place or type a different place or address.',
+    summary: `No driving route to ${p.name.slice(0, 60)}: asking you for another place`,
+  });
+
+  /**
+   * CP8-UAT-04: Google found no driving route. The place that has never been part of a
+   * working route is the one to blame; the user is asked for another place, keeping
+   * everything else they asked for. Nothing is claimed as found or corrected.
+   */
+  const routeFailure = (a: RouteArgs, s: StepRecord): RunOutcome => {
+    const refs = [a.origin, ...a.stops, a.destination].filter((r) => r !== 'CURRENT_LOCATION');
+    const routed = new Set(state.routedRefs ?? []);
+    const untested = refs.filter((r) => !routed.has(r));
+    const blamed =
+      untested.length === 1
+        ? untested[0]
+        : a.stops.length === 0 && a.origin === 'CURRENT_LOCATION'
+          ? a.destination
+          : undefined;
+    const place = blamed ? state.places.find((x) => x.ref === blamed) : undefined;
+    s.status = 'failed';
+    s.error = 'no_route';
+    if (!place) {
+      s.summary = 'No driving route between these places: asking you';
+      return {
+        status: 'awaiting_clarification',
+        question:
+          'A driving route could not be found between these places. ' +
+          'Please type a different place or address for one of them.',
+        candidates: [],
+      };
+    }
+    state.unroutable = [...new Set([...(state.unroutable ?? []), place.ref])];
+    const q = noRouteQuestion(place);
+    s.summary = q.summary;
+    // Other results of the same search that match the user's words are offered instead.
+    const alternatives = place.query
+      ? sameSearch(place).filter(
+          (x) =>
+            x.ref !== place.ref &&
+            !(state.unroutable ?? []).includes(x.ref) &&
+            matchStrength(place.query!, x) === 'strong',
+        )
+      : [];
+    state.offeredRefs = alternatives.map((c) => c.ref);
+    return {
+      status: 'awaiting_clarification',
+      question: q.question,
+      candidates: alternatives.slice(0, 3).map(candidateView),
+    };
+  };
+
   type PlaceProblem =
     | { kind: 'question'; question: string; summary: string; candidates: PlaceEntry[] }
     | { kind: 'none_found'; question: string; summary: string };
@@ -657,6 +777,10 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
     ];
     for (const n of named) {
       const place = state.places.find((x) => x.ref === n.ref);
+      if (place && (state.unroutable ?? []).includes(place.ref)) {
+        // CP8-UAT-04: a place with no driving route is never planned, even if picked.
+        return { kind: 'question', ...noRouteQuestion(place), candidates: [] };
+      }
       if (!place || place.via !== 'geocode' || picked(place)) continue;
       // The user's own words for this place: the label if they wrote it, else the search.
       const userWords = mentionedIn(n.label, userText) ? n.label : (place.query ?? n.label);
@@ -682,7 +806,27 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         from: reference(),
         pickedByUser: false,
       });
-      if (check.ok) continue;
+      if (check.ok) {
+        // A name only similar to the user's words (a typo match), far away: confirm it.
+        const from = reference();
+        if (
+          from &&
+          !isKindOnly(userWords) &&
+          !exactMatch(userWords, place) &&
+          haversineMeters(from, place.location) > FAR_SIMILAR_M
+        ) {
+          return {
+            kind: 'question',
+            question:
+              `The closest name I found for “${shown}” is ${place.name}` +
+              `${place.address ? ` (${place.address})` : ''}, far from your location. ` +
+              'Is that the place you mean? If not, type a different place or address.',
+            summary: `Checked “${shown}”: only a similar name, far away, so asking you`,
+            candidates: [place],
+          };
+        }
+        continue;
+      }
       if (check.reason === 'ambiguous') {
         return {
           kind: 'question',
@@ -879,6 +1023,27 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
         }
         return await finish(fail('cannot_plan', false, userFacing(final.data.message)));
       }
+      // CP8-UAT-01: "where do you want to go from <the place>?" for a request that is only
+      // that place's name: it is the destination, so the trip starts here (once).
+      if (
+        state.placeOnly &&
+        input.currentLocation &&
+        !placeRedirected &&
+        final.data.candidate_refs.length <= 1 &&
+        /\b(where|destination|going|go to|travel|head(ing)? to|from)\b/i.test(final.data.message) &&
+        turn < MAX_TURNS
+      ) {
+        placeRedirected = true;
+        const s = step('model_reply');
+        s.status = 'completed';
+        s.summary =
+          'The place you named is your destination: planning from your location (corrected automatically)';
+        transcript.messages.push({
+          role: 'user',
+          content: `${BACKEND_PREFIX} The request is only a place name, so it is the DESTINATION and the trip starts at CURRENT_LOCATION. Do not ask where the user is going: plan the trip to that place.`,
+        });
+        continue;
+      }
       // A single verified match is not ambiguous (FR-07): if the model only asks the
       // user to confirm the one place their own words found, continue with it (once).
       const single = sureSingle(final.data.candidate_refs);
@@ -933,6 +1098,8 @@ export async function runPlanning(input: RunInput): Promise<RunOutcome> {
 }
 
 export { PROMPT_VERSION };
+
+type RouteArgs = { origin: string; stops: string[]; destination: string };
 
 /** The saved fuel type for the model's context: an enum value only (Capability D). */
 function savedFuelType(saved: AppliedPreference[] | undefined) {

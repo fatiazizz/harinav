@@ -73,6 +73,15 @@ export interface MapsProvider {
   /** Approximate location of a picked place, used only to rank suggestions. */
   placeArea(input: { placeId: string; sessionToken?: string }, opts?: CallOptions): Promise<LatLng>;
 
+  /**
+   * Google's current name and address for a stored place ID (CP8-UAT-09). Fetched each
+   * time it is shown and never stored long-term: only the place ID may be kept.
+   */
+  placeName(
+    input: { placeId: string },
+    opts?: CallOptions,
+  ): Promise<{ name: string; address: string }>;
+
   computeRoute(
     input: {
       origin: Waypoint;

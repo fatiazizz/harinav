@@ -16,6 +16,8 @@ const HOME =
   /\b(?:me|to|from|at|my|go|get|head|heading|back|drive|leave|leaving|toward|towards|then|and)\s+home\b(?!\s+(?:depot|hardware|goods|sense|store|furniture|centre|center|office|outfitters))/i;
 // "work" as a place, not the verb ("to work out").
 const WORK = /\b(?:to|from|at|my|for)\s+work\b(?!\s+out\b)/i;
+// The whole request is just "home" or "work" (CP8-UAT-01: a place name alone is the destination).
+const ALONE = (word: string) => new RegExp(`^\\s*(?:my\\s+)?${word}\\s*[.!]?\\s*$`, 'i');
 
 export interface AliasResult {
   /** Saved places the request names explicitly. */
@@ -30,7 +32,7 @@ export function findAliases(text: string, saved: AliasPlace[]): AliasResult {
   const named: AliasPlace[] = [];
   const missing: ('home' | 'work')[] = [];
   for (const kind of ['home', 'work'] as const) {
-    if (!(kind === 'home' ? HOME : WORK).test(text)) continue;
+    if (!(kind === 'home' ? HOME : WORK).test(text) && !ALONE(kind).test(text)) continue;
     const place = saved.find((p) => p.kind === kind);
     if (place) named.push(place);
     else missing.push(kind);

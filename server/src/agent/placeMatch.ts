@@ -199,6 +199,37 @@ export function matchStrength(text: string, place: MatchablePlace): 'strong' | '
   return identity.some((w) => found(w, nameWords)) ? 'strong' : 'weak';
 }
 
+/**
+ * 'exact' when every identity word the user used is a word of the place's name as
+ * written (no typo allowance): the only kind of match the backend may confirm on the
+ * user's behalf. A typo match ("zorvex" ~ "Zorvexa") is real but is confirmed by the
+ * user (CP8-UAT-04).
+ */
+export function exactMatch(text: string, place: MatchablePlace): boolean {
+  if (matchStrength(text, place) !== 'strong') return false;
+  const nameWords = words(place.name);
+  const identity = words(text).filter((w) => !KIND_WORDS.has(w));
+  return identity.every((w) => nameWords.includes(w));
+}
+
+/**
+ * True when a result shares anything with the user's words: an identity word
+ * (typos allowed) in its name or address, or, for words that name only a kind of
+ * place, a word of the same kind. A result sharing nothing is unrelated and is never
+ * offered, not even as a suggestion (CP8-UAT-04).
+ */
+export function relatedTo(text: string, place: MatchablePlace): boolean {
+  const q = words(text);
+  const pool = [
+    ...words(place.name),
+    ...words(place.address),
+    ...place.types.flatMap((t) => t.split('_')).map((w) => ALIASES[w] ?? w),
+  ];
+  const identity = q.filter((w) => !KIND_WORDS.has(w));
+  if (identity.some((w) => pool.some((c) => sameWord(w, c)))) return true;
+  return q.some((w) => KIND_WORDS.has(w) && kindMatch(w, pool));
+}
+
 /** Same name, this close together: one site (e.g. a mall and its own entrance). */
 const SAME_SITE_M = 300;
 const TRANSIT = new Set([
@@ -290,8 +321,9 @@ export function checkChoice<T extends MatchablePlace>(input: {
   }
   if (matchStrength(input.userWords, input.chosen) === 'weak') {
     const strong = results.filter((p) => matchStrength(input.userWords, p) === 'strong');
-    // Real alternatives are offered only as suggestions.
-    const options = distinctPlaces(strong.length ? strong : results).slice(0, 5);
+    // Real alternatives are offered only as suggestions; unrelated results never are.
+    const related = results.filter((p) => relatedTo(input.userWords, p));
+    const options = distinctPlaces(strong.length ? strong : related).slice(0, 5);
     return { ok: false, reason: strong.length ? 'ambiguous' : 'no_match', options };
   }
   const strong = distinctPlaces(

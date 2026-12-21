@@ -3,7 +3,7 @@ import { finalisePlan, type AgentTripPlan, type AppliedPreference } from '../../
 import { PROMPT_VERSION, runPlanning, type RunInput } from '../../agent/orchestrator.js';
 import type { SaveTripArgs } from '../../agent/schemas.js';
 import { emptyState } from '../../agent/tools.js';
-import { groundedIn, matchStrength } from '../../agent/placeMatch.js';
+import { exactMatch, groundedIn } from '../../agent/placeMatch.js';
 import { findAliases, type AliasPlace } from '../../agent/savedPlaceAliases.js';
 import { listSavedPlaces } from '../places/savedPlaceRepository.js';
 import { MIN_STOP_MINUTES } from '../../domain/feasibility.js';
@@ -422,7 +422,11 @@ function fallbackPrefill(row: AgentWorkflowRow) {
   const plan = row.plan_data as AgentTripPlan | null;
   const pick = (ref: string, label: string) => {
     const p = places.find((x) => x.ref === ref);
-    return p ? { placeId: p.placeId, label, displayName: p.name, secondaryText: p.address } : null;
+    // The AI's labels are the user's own words (CP8-UAT-09); a saved place keeps its alias.
+    const labelSource = p?.via === 'saved' ? ('alias' as const) : ('words' as const);
+    return p
+      ? { placeId: p.placeId, label, labelSource, displayName: p.name, secondaryText: p.address }
+      : null;
   };
   if (plan?.agent) {
     const originRef = plan.agent.proposal.origin.ref;
@@ -453,23 +457,28 @@ function fallbackPrefill(row: AgentWorkflowRow) {
   const named = places.filter((p) => p.via === 'geocode');
   const queries = [...new Set(named.map((p) => p.query))];
   const single = queries.length === 1 && named.length === 1 ? named[0]! : null;
-  // Only a sure match travels: never a different place under the user's words (R11).
+  // Only a sure match travels: never a different place under the user's words (R11),
+  // never a merely similar name, and never a place Google could not route to (CP8-UAT-04).
+  const unroutable = row.execution_data.agent.unroutable ?? [];
   const only =
-    single &&
-    !single.chosenByUser &&
-    single.query &&
-    matchStrength(single.query, single) === 'strong' &&
-    groundedIn(single.query, userText(row))
-      ? single
-      : single?.chosenByUser
+    single && unroutable.includes(single.ref)
+      ? null
+      : single &&
+          !single.chosenByUser &&
+          single.query &&
+          exactMatch(single.query, single) &&
+          groundedIn(single.query, userText(row))
         ? single
-        : null;
+        : single?.chosenByUser
+          ? single
+          : null;
   return {
     origin: null,
     destination: only
       ? {
           placeId: only.placeId,
           label: (only.query ?? only.name).slice(0, 80),
+          labelSource: 'words' as const,
           displayName: only.name,
           secondaryText: only.address,
         }
@@ -495,6 +504,7 @@ const CORRECTED_BY_PLANNER = new Set([
   'not_found',
   'invalid_request',
   'no_current_location',
+  'place_is_destination',
 ]);
 
 export async function getWorkflowView(session: CurrentSession, id: string) {

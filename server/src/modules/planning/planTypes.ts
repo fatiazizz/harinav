@@ -9,12 +9,20 @@ import type { LatLng } from '../../integrations/maps/types.js';
  * (same deterministic pipeline). Held only in operational data: the planning
  * workflow, then `trips.route_data` while the trip is planned or active (DEC-44).
  */
+export type LabelSource = 'words' | 'typed' | 'alias';
+
 export interface PlanPoint {
   kind: 'origin' | 'stop' | 'destination';
   /** The user's own words (what they typed, or "Current location"). Kept in history. */
   label: string;
   /** Google's name for the place. Operational only; never kept in history. */
   displayName: string | null;
+  /**
+   * Where `label` came from (CP8-UAT-09): the user's words in an AI request, text typed
+   * into a search box before picking a suggestion, or a saved-place label. Missing on
+   * plans made before CP8: AI plans count as words, manual plans as typed.
+   */
+  labelSource?: LabelSource;
   /** Null only for a GPS origin. */
   placeId: string | null;
   location: LatLng;

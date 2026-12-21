@@ -31,6 +31,11 @@ export class FakeMaps implements MapsProvider {
     return { lat: 47.567891, lng: -52.712345 };
   }
 
+  async placeName(input: { placeId: string }) {
+    this.calls.push({ method: 'placeName', input });
+    return { name: `Name of ${input.placeId}`, address: 'St. John’s, NL' };
+  }
+
   polyline = 'fake_polyline';
   /** E02: when set, a direct trip asked with `alternatives` also gets these routes. */
   alternativeRoutes: {

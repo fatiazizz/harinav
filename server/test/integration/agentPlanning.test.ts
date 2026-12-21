@@ -171,7 +171,7 @@ describe('POST /api/trips/plan → GET /api/workflows/:id → POST /api/trips', 
     expect(count('llm_call')).toBe(4);
     expect(count('tool_call')).toBe(4);
     expect(count('workflow_outcome')).toBe(1);
-    expect(rows.every((r) => r.prompt_version === 'trip-planner@5')).toBe(true);
+    expect(rows.every((r) => r.prompt_version === 'trip-planner@6')).toBe(true);
     expect(JSON.stringify(rows)).not.toMatch(/Avalon|gas station|coffee shop/);
   });
 
@@ -522,6 +522,7 @@ describe('hand-over to the manual planner (CP4-02, DEC-21)', () => {
       destination: {
         placeId: 'ChIJfixture_avalon',
         label: 'Avalon Mall',
+        labelSource: 'words',
         displayName: 'Avalon Mall',
         secondaryText: expect.any(String),
       },

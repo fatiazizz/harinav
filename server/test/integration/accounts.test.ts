@@ -217,15 +217,52 @@ describe('trip history (FR-14, FR-15, DEC-32, DEC-33)', () => {
     expect(list.body.trips[0].retainInHistory).toBe(true);
   });
 
-  it('history OFF (the default): a trip lives only as long as the session', async () => {
+  it('history OFF (the default): an unsaved trip lives only as long as the session', async () => {
     const b = new Browser();
     await b.register('ana@example.com');
-    const id = await b.trip();
+    const id = await b.navigate();
     expect((await b.get(`/api/trips/${id}`)).body.trip.retainInHistory).toBe(false);
     await b.send('post', '/api/auth/logout');
     await b.login('ana@example.com');
     expect((await b.get('/api/trips')).body.trips).toEqual([]);
     expect(await tripCount()).toBe(0);
+  });
+
+  it('CP8-UAT-08 (DEC-46 revised): a saved plan stays across sign-out with history OFF, with its name', async () => {
+    const b = new Browser();
+    await b.register('ana@example.com');
+    const id = await b.trip();
+    await b.send('patch', `/api/trips/${id}`, { customName: 'Saturday errands' });
+    await b.send('post', '/api/auth/logout');
+    await b.login('ana@example.com');
+    const list = (await b.get('/api/trips')).body.trips;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id, savedPlan: true, customName: 'Saturday errands' });
+    // Account-owned, not tied to a sign-in session; and no Google content kept.
+    const row = await pool.query(
+      `SELECT ephemeral_session_id, route_data FROM trips WHERE id = $1`,
+      [id],
+    );
+    expect(row.rows[0]).toEqual({ ephemeral_session_id: null, route_data: null });
+    const stops = await pool.query(
+      `SELECT count(*)::int AS n FROM trip_stops WHERE trip_id = $1
+          AND (display_name IS NOT NULL OR latitude IS NOT NULL)`,
+      [id],
+    );
+    expect(stops.rows[0].n).toBe(0);
+    // Turning history OFF again, and ending a navigation of it, leave it in place.
+    await b.send('patch', '/api/account/privacy', { saveTripHistory: false });
+    const started = await b.send('post', `/api/trips/${id}/start`, START);
+    expect(started.status).toBe(200);
+    await b.send('post', `/api/trips/${started.body.navigation.tripId}/cancel`);
+    expect((await b.get(`/api/trips/${id}`)).status).toBe(200);
+    // Another account cannot see or delete it.
+    const other = new Browser();
+    await other.register('bob@example.com');
+    expect((await other.get(`/api/trips/${id}`)).status).toBe(404);
+    expect((await other.send('delete', `/api/trips/${id}`)).status).toBe(404);
+    // Deleting it is the user's own explicit action.
+    expect((await b.send('delete', `/api/trips/${id}`)).status).toBe(204);
   });
 
   it('history OFF: an ended trip is deleted; history ON: kept, without route data or coordinates', async () => {
@@ -281,8 +318,14 @@ describe('trip history (FR-14, FR-15, DEC-32, DEC-33)', () => {
       rowCount: 0,
     });
     expect((await b.send('delete', '/api/trips')).status).toBe(400);
+    // "Delete all" removes history and unsaved trips; saved plans are not history and
+    // stay until deleted one by one (DEC-46 revised, CP8-UAT-08).
+    const ended = await b.navigate('three');
+    await b.send('post', `/api/trips/${ended}/complete`);
     expect((await b.send('delete', '/api/trips?all=true')).body.deleted).toBe(1);
-    expect(await tripCount()).toBe(1); // the other browser's trip is untouched
+    const left = (await b.get('/api/trips')).body.trips;
+    expect(left.map((t: { savedPlan: boolean }) => t.savedPlan)).toEqual([true]);
+    expect(await tripCount()).toBe(2); // the saved plan, and the other browser's trip
   });
 
   it('privacy settings are only for signed-in users', async () => {
@@ -378,14 +421,15 @@ describe('guest trips after sign-in: explicit consent (FR-03, DEC-18)', () => {
     expect(await tripCount()).toBe(2);
   });
 
-  it('with history OFF, moved trips follow the account setting (kept for this session only)', async () => {
+  it('with history OFF, moved saved plans belong to the account (DEC-46 revised)', async () => {
     const { b, ids } = await guestWithTrips(1);
     await b.register('ana@example.com');
     await b.send('post', '/api/account/guest-trips/migrate', { tripIds: ids });
     const trip = (await b.get(`/api/trips/${ids[0]}`)).body.trip;
     expect(trip.retainInHistory).toBe(false);
     await b.send('post', '/api/auth/logout');
-    expect(await tripCount()).toBe(0);
+    // Saving the plan was the consent to keep it; signing out does not remove it.
+    expect(await tripCount()).toBe(1);
   });
 
   it('when both sides have an active trip, the user chooses which stays active', async () => {
@@ -449,7 +493,6 @@ describe('hourly retention clean-up (NFR-02)', () => {
       expiredSessions: 1,
       endedUnkeptTrips: 0,
       unstartedNavigations: 0,
-      expiredRoutePreviews: 0,
       oldLocationSamples: 1,
       oldEvaluationEvents: 1,
     });

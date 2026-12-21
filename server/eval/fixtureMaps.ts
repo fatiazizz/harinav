@@ -4,6 +4,7 @@ import type {
   RouteResult,
   Waypoint,
 } from '../src/integrations/maps/types.js';
+import { ProviderError } from '../src/integrations/maps/providerErrors.js';
 
 /**
  * Deterministic stand-in for Google, used by evaluations and tests so that
@@ -26,6 +27,56 @@ const P = (
 });
 
 const CATALOGUE: { match: RegExp; places: PlaceCandidate[] }[] = [
+  // CP8-UAT-04: one result with a merely similar name, far away, that Google cannot
+  // route to ("noroute" IDs make computeRoute fail as Google does with no route).
+  {
+    match: /^(the )?zorvex$/i,
+    places: [
+      P(
+        'noroute_zorvexa',
+        'Zorvexa Systems',
+        'Friedrichstrasse 12, Berlin, Germany',
+        52.52,
+        13.39,
+        ['corporate_office'],
+      ),
+    ],
+  },
+  // CP8-UAT-04: an exact, nearby name with no road to it (an island).
+  {
+    match: /gull island/i,
+    places: [
+      P('noroute_gull', 'Gull Island Lighthouse', 'Gull Island, NL', 47.62, -52.64, [
+        'tourist_attraction',
+      ]),
+    ],
+  },
+  // CP8-UAT-04: several results, none related to the words searched for.
+  {
+    match: /qwerty/i,
+    places: [
+      P(
+        'signal',
+        'Signal Hill National Historic Site',
+        'Signal Hill Rd, St. John’s, NL',
+        47.5702,
+        -52.6819,
+        ['tourist_attraction'],
+      ),
+      P('churchill', 'Churchill Square', 'Elizabeth Ave, St. John’s, NL', 47.5733, -52.7286, [
+        'shopping_mall',
+      ]),
+    ],
+  },
+  // CP8-UAT-04: a typo of a real name.
+  {
+    match: /avlon mall/i,
+    places: [
+      P('avalon', 'Avalon Mall', '48 Kenmount Rd, St. John’s, NL', 47.5607, -52.7525, [
+        'shopping_mall',
+      ]),
+    ],
+  },
   // CP7 review R11: a made-up name for which the provider returns one unrelated place.
   {
     match: /zorvex/i,
@@ -132,6 +183,11 @@ export class FixtureMaps implements MapsProvider {
   async placeArea() {
     return { lat: 47.56, lng: -52.71 };
   }
+  async placeName(input: { placeId: string }) {
+    this.calls.push({ method: 'placeName', input });
+    const p = CATALOGUE.flatMap((c) => c.places).find((x) => x.placeId === input.placeId);
+    return { name: p?.name ?? '', address: p?.address ?? '' };
+  }
   async searchText(input: { query: string; maxResults?: number }) {
     this.calls.push({ method: 'searchText', input });
     const hit = CATALOGUE.find((c) => c.match.test(input.query));
@@ -143,6 +199,10 @@ export class FixtureMaps implements MapsProvider {
     destination: Waypoint;
   }): Promise<RouteResult> {
     this.calls.push({ method: 'computeRoute', input });
+    const all = [input.origin, ...input.intermediates, input.destination];
+    if (all.some((w) => 'placeId' in w && w.placeId.includes('noroute'))) {
+      throw new ProviderError('google_maps', 'invalid_request', 'NO_ROUTE');
+    }
     const n = input.intermediates.length + 1;
     // A straight-line route through the actual points, so "along the route" works.
     const points = [input.origin, ...input.intermediates, input.destination].map((w) =>

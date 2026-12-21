@@ -1,3 +1,4 @@
+import { freshNames } from '../places/freshNames.js';
 import type { PoolClient } from 'pg';
 import type { AgentPlanDetails } from '../../agent/finalise.js';
 import { pool } from '../../db/pool.js';
@@ -88,6 +89,7 @@ interface StopRow {
   place_id: string | null;
   label: string;
   display_name: string | null;
+  label_source: string;
   duration_minutes: number | null;
   status: StopStatus;
   arrived_at: Date | null;
@@ -118,8 +120,8 @@ async function load(
   );
   if (!rows[0]) throw new AppError(404, 'not_found', 'Trip not found.');
   const stops = await client.query<StopRow>(
-    `SELECT sequence_order, stop_type, place_id, label, display_name, duration_minutes, status,
-            arrived_at
+    `SELECT sequence_order, stop_type, place_id, label, display_name, label_source,
+            duration_minutes, status, arrived_at
        FROM trip_stops WHERE trip_id = $1 ORDER BY sequence_order`,
     [tripId],
   );
@@ -204,6 +206,8 @@ export interface NavigationView {
     kind: 'stop' | 'destination';
     label: string;
     displayName: string | null;
+    /** CP8-UAT-09: 'typed' labels are search text, never shown beside the name. */
+    labelSource: string;
     location: Point;
     minutes: number;
     status: StopStatus;
@@ -212,6 +216,7 @@ export interface NavigationView {
     seq: number;
     label: string;
     displayName: string | null;
+    labelSource: string;
     kind: string;
     status: StopStatus;
   } | null;
@@ -257,6 +262,7 @@ function view(l: Loaded, s: StateRow): NavigationView {
       kind: n.kind,
       label: label(n.seq).label,
       displayName: label(n.seq).display_name,
+      labelSource: label(n.seq).label_source,
       location: n.location,
       minutes: n.minutes,
       status: n.status,
@@ -266,6 +272,7 @@ function view(l: Loaded, s: StateRow): NavigationView {
           seq: target.seq,
           label: label(target.seq).label,
           displayName: label(target.seq).display_name,
+          labelSource: label(target.seq).label_source,
           kind: target.kind,
           status: target.status,
         }
@@ -757,7 +764,7 @@ export async function stopAction(
  * stop minutes, route options and the name are copied; never a route or a position.
  */
 async function copyForNavigation(session: CurrentSession, savedId: string): Promise<string> {
-  return inTransaction(async (c) => {
+  const id = await inTransaction(async (c) => {
     const owner = await ownerColumns(c, session);
     const { rows } = await c.query<{ id: string }>(
       `INSERT INTO trips (user_id, session_id, ephemeral_session_id, retain_in_history,
@@ -781,14 +788,28 @@ async function copyForNavigation(session: CurrentSession, savedId: string): Prom
     if (!id) throw new AppError(404, 'not_found', 'Trip not found.');
     await c.query(
       `INSERT INTO trip_stops (trip_id, sequence_order, stop_type, place_id, label, display_name,
-                               category, duration_minutes, duration_source)
+                               category, duration_minutes, duration_source, label_source)
        SELECT $1, sequence_order, stop_type, place_id, label, display_name, category,
-              duration_minutes, duration_source
+              duration_minutes, duration_source, label_source
          FROM trip_stops WHERE trip_id = $2`,
       [id, savedId],
     );
     return id;
   });
+  // The navigated copy shows the places' current names (operational: cleared at trip
+  // end, migration 003); the saved plan itself keeps none (CP8-UAT-09).
+  const { rows: ids } = await pool.query<{ place_id: string }>(
+    `SELECT DISTINCT place_id FROM trip_stops WHERE trip_id = $1 AND place_id IS NOT NULL`,
+    [id],
+  );
+  const names = await freshNames(ids.map((r) => r.place_id));
+  for (const [placeId, n] of names) {
+    await pool.query(
+      `UPDATE trip_stops SET display_name = $3 WHERE trip_id = $1 AND place_id = $2`,
+      [id, placeId, n.name.slice(0, 200)],
+    );
+  }
+  return id;
 }
 
 /**

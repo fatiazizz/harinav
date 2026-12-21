@@ -227,11 +227,16 @@ describe('POST /api/trips (confirm) and GET /api/trips', () => {
       'waypoint',
       'destination',
     ]);
+    // A saved plan keeps only the place ID and the user's label (DEC-46 revised): Google's
+    // name is fetched when the plan is shown (CP8-UAT-09); the fake maps name it here.
     expect(trip.stops[3]).toMatchObject({
       label: 'signal hill',
-      displayName: 'Signal Hill',
+      labelSource: 'typed',
+      displayName: null,
       placeId: 'ChIJdestination01',
     });
+    const shown = await request(app).get(`/api/trips/${trip.id}`).set('Cookie', cookie);
+    expect(shown.body.trip.stops[3].displayName).toBe('Name of ChIJdestination01');
     // Saved for later from "my current location": no route and no position are kept (R09);
     // the route is calculated from wherever the user starts.
     expect(trip).toMatchObject({ savedPlan: true, plan: null });
@@ -303,10 +308,11 @@ describe('POST /api/trips (confirm) and GET /api/trips', () => {
       );
     };
 
-    // No privacy row yet → defaults OFF → ephemeral trip.
+    // No privacy row yet → defaults OFF. A saved plan still belongs to the account, not
+    // to this sign-in session (DEC-46 revised, CP8-UAT-08).
     let row = (await confirmNew()).rows[0];
     expect(row).toMatchObject({ user_id: userId, retain_in_history: false });
-    expect(row.ephemeral_session_id).not.toBeNull();
+    expect(row.ephemeral_session_id).toBeNull();
 
     await pool.query(
       'INSERT INTO privacy_settings (user_id, save_trip_history) VALUES ($1, true)',

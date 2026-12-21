@@ -13,8 +13,8 @@ import { logger } from '../lib/logger.js';
  * - Ended trips that are not kept in history (safety net for DEC-33).
  * - Location samples older than 24 hours (safety net; normally removed at trip end).
  * - A navigation that was created but never started (safety net for R09), after 24 hours.
- * - A saved plan's Google route preview after 30 days (DEC-40 cache limit); the plan
- *   itself (place IDs, the user's labels) stays until the user deletes it.
+ * Saved plans are kept until the user deletes them; they hold no Google content to
+ * expire (DEC-46 revised, migration 008).
  * - Evaluation events older than 30 days.
  * Usage counters (provider_usage_daily) are cost records and are kept.
  */
@@ -32,10 +32,6 @@ export async function runCleanup(now = new Date()) {
     unstartedNavigations: await run(
       `DELETE FROM trips WHERE status = 'planned' AND NOT saved_plan
           AND created_at < $1::timestamptz - interval '24 hours'`,
-    ),
-    expiredRoutePreviews: await run(
-      `UPDATE trips SET route_data = NULL WHERE saved_plan AND route_data IS NOT NULL
-          AND created_at < $1::timestamptz - interval '30 days'`,
     ),
     oldLocationSamples: await run(
       `DELETE FROM location_samples WHERE recorded_at < $1::timestamptz - interval '24 hours'`,

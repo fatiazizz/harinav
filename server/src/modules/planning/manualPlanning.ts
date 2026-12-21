@@ -34,6 +34,8 @@ const PlaceRef = z.strictObject({
   label: LabelSchema,
   /** Google's suggestion text, shown while planning; operational only. */
   displayName: LabelSchema.optional(),
+  /** Where the label came from (CP8-UAT-09); typed search text when not given. */
+  labelSource: z.enum(['typed', 'alias', 'words']).optional(),
 });
 
 export const ManualPlanRequest = z.strictObject({
@@ -141,6 +143,7 @@ export async function buildManualPlan(
           kind: 'origin',
           label: req.origin.label,
           displayName: req.origin.displayName ?? null,
+          labelSource: req.origin.labelSource ?? 'typed',
           placeId: req.origin.placeId,
           location: firstLeg.startLocation,
           category: null,
@@ -151,6 +154,7 @@ export async function buildManualPlan(
       kind: 'stop',
       label: s.label,
       displayName: s.displayName ?? null,
+      labelSource: s.labelSource ?? 'typed',
       placeId: s.placeId,
       location: route.legs[i]!.endLocation,
       category: s.category,
@@ -161,6 +165,7 @@ export async function buildManualPlan(
       kind: 'destination',
       label: req.destination.label,
       displayName: req.destination.displayName ?? null,
+      labelSource: req.destination.labelSource ?? 'typed',
       placeId: req.destination.placeId,
       location: route.legs[route.legs.length - 1]!.endLocation,
       category: null,

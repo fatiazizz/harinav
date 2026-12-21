@@ -239,26 +239,31 @@ describe('E01: plan this trip again', () => {
     const draft = (await b.get(`/api/trips/${id}/replan`)).body.draft;
     expect(draft).toEqual({
       origin: { kind: 'current' },
+      // The places' current names are fetched now (CP8-UAT-09); the label keeps what the
+      // user typed and says so, so a search fragment is never shown as the name.
       destination: {
         placeId: 'ChIJdestination01',
         label: 'beach',
-        displayName: 'beach',
-        secondaryText: '',
+        labelSource: 'typed',
+        displayName: 'Name of ChIJdestination01',
+        secondaryText: 'St. John’s, NL',
       },
       stops: [
         {
           placeId: 'ChIJcoffee000001',
           label: 'coffee',
-          displayName: 'coffee',
-          secondaryText: '',
+          labelSource: 'typed',
+          displayName: 'Name of ChIJcoffee000001',
+          secondaryText: 'St. John’s, NL',
           category: 'coffee',
           minutes: 12,
         },
         {
           placeId: 'ChIJgas000000001',
           label: 'gas',
-          displayName: 'gas',
-          secondaryText: '',
+          labelSource: 'typed',
+          displayName: 'Name of ChIJgas000000001',
+          secondaryText: 'St. John’s, NL',
           category: 'gas_station',
           minutes: null,
         },
@@ -268,8 +273,9 @@ describe('E01: plan this trip again', () => {
       name: 'Errands',
     });
     expect(JSON.stringify(draft)).not.toMatch(/lat|lng|polyline|deadline/);
-    // Read only: no Google call, the record is unchanged, nothing new is created or started.
-    expect(maps.calls.length).toBe(calls);
+    // Read only: only name look-ups (no route), the record is unchanged, nothing new is
+    // created or started.
+    expect(maps.calls.slice(calls).every((c) => c.method === 'placeName')).toBe(true);
     expect((await b.get(`/api/trips/${id}`)).body.trip).toEqual(before);
     expect(await count()).toBe(1);
   });
@@ -318,7 +324,7 @@ describe('R02: deadlines in the manual planner', () => {
 });
 
 describe('retention clean-up for R09', () => {
-  it('removes navigations never started after 24 h, and saved route previews after 30 days', async () => {
+  it('a saved plan never keeps a Google route, even from a named start (DEC-46 revised)', async () => {
     const b = new Browser(app);
     await b.get('/api/session');
     const saved = (
@@ -326,12 +332,14 @@ describe('retention clean-up for R09', () => {
         workflowId: (await plan(b, {}, PLACE_ORIGIN)).workflowId,
       })
     ).body.trip;
-    await pool.query(`UPDATE trips SET created_at = now() - interval '31 days'`);
-    const counts = await runCleanup();
-    expect(counts.expiredRoutePreviews).toBe(1);
-    expect((await b.get(`/api/trips/${saved.id}`)).body.trip).toMatchObject({
-      savedPlan: true,
-      plan: null,
-    });
+    expect(saved).toMatchObject({ savedPlan: true, plan: null });
+    // The database itself refuses route data on a saved plan (migration 008).
+    await expect(
+      pool.query(`UPDATE trips SET route_data = '{}'::jsonb WHERE id = $1`, [saved.id]),
+    ).rejects.toThrow(/trips_saved_plan_no_route/);
+    // It is kept until the user deletes it: the clean-up leaves it alone.
+    await pool.query(`UPDATE trips SET created_at = now() - interval '90 days'`);
+    await runCleanup();
+    expect((await b.get(`/api/trips/${saved.id}`)).status).toBe(200);
   });
 });

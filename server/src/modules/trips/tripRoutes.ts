@@ -6,7 +6,7 @@ import {
   confirmTrip,
   deleteAllTrips,
   deleteTrip,
-  getTrip,
+  getTripForDisplay,
   listTrips,
   renameTrip,
   replanDraft,
@@ -45,7 +45,7 @@ tripRouter.get('/trips', ensureSession, async (req, res) => {
 // Other people's trips and malformed IDs both look like "not found".
 tripRouter.get('/trips/:id', ensureSession, async (req, res) => {
   const id = z.uuid().safeParse(req.params.id);
-  const trip = id.success ? await getTrip(req.currentSession!, id.data) : null;
+  const trip = id.success ? await getTripForDisplay(req.currentSession!, id.data) : null;
   if (!trip) throw new AppError(404, 'not_found', 'Trip not found.');
   res.json({ trip });
 });
