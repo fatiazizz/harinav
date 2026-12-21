@@ -191,7 +191,7 @@ vehicle movement remain areas for future field validation.
 | Automated integration tests | Start, follow, reroute, skip, end, clean-up and ownership through the API, with mocked Google | No (mocked) |
 | Mocked browser tests | What the navigation screen shows (resume, reroute, deadline and skip messages) | No (mocked API) |
 | Controlled browser geolocation tests | A real browser with a scripted position sequence: plan with two stops, start, move along the route, arrive at a stop, leave the route, reroute, end | **Yes** (Google Places and Routes) |
-| Personal manual acceptance testing | The project owner's own checks in Chrome with DevTools locations | Yes |
+| Personal manual acceptance testing | The project owner's own checks in Chrome with DevTools locations (simulated positions): 10 scenarios, including the navigation and rerouting scenario, passed on 2026-12-21 | Yes (Google Places and Routes) |
 | Real-world field validation | Driving with a phone | **Not performed** |
 
 Details and results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
@@ -221,6 +221,9 @@ Details and results: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
   against the old route and can be temporarily inaccurate; it is corrected by the reroute.
 - The navigation ETA is an estimate from the route's driving time and your stop times; it is
   not live traffic re-checked on every update.
+- Times are rounded to whole minutes, so the leg durations can add up to one minute more than the
+  total driving time shown. A large deadline margin is shown in minutes (e.g. "776 min"), not in
+  hours and minutes.
 - Trip history and saved plans store Google's place ID and your label, not Google's place name,
   because Google's terms do not allow storing names (DEC-44, DEC-55). Names are fetched fresh from
   Google when a trip is shown; if that lookup fails, your own label is shown.

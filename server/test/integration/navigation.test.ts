@@ -432,6 +432,48 @@ describe('after a refresh, and at the end (FR-13, FR-16, DEC-44)', () => {
     expect((await b.get(`/api/trips/${id}`)).status).toBe(404);
     expect(await samples(b.active(id))).toBe(0);
   });
+
+  // Owner's final acceptance: "End trip" (complete) with history OFF, as a guest and signed in.
+  // Every row of the navigated trip is gone; the saved plan it was started from stays (DEC-55).
+  for (const who of ['guest', 'signed in, history OFF'] as const) {
+    it(`ending a trip (${who}) deletes the trip, its stops, route state and positions`, async () => {
+      const b = new Browser();
+      await b.get('/api/session');
+      if (who !== 'guest') {
+        await b.send('post', '/api/auth/register', {
+          email: 'nav-off@example.test',
+          password: 'correct horse battery',
+          saveTripHistory: false,
+          savePreferences: false,
+        });
+      }
+      const id = await b.trip();
+      await b.start(id);
+      for (const share of [0.25, 0.5]) {
+        tick(15);
+        await b.move(id, between(START, GAS, share));
+      }
+      const trip = b.active(id);
+      expect(trip).not.toBe(id);
+      expect(await samples(trip)).toBeGreaterThan(0);
+
+      const done = await b.send('post', `/api/trips/${id}/complete`);
+      expect(done.status).toBe(200);
+      expect(done.body.kept).toBe(false);
+
+      const count = async (sql: string, tripId = trip) =>
+        (await pool.query<{ n: number }>(sql, [tripId])).rows[0]!.n;
+      expect(await count('SELECT count(*)::int AS n FROM trips WHERE id = $1')).toBe(0);
+      expect(await count('SELECT count(*)::int AS n FROM trip_stops WHERE trip_id = $1')).toBe(0);
+      expect(
+        await count('SELECT count(*)::int AS n FROM active_trip_state WHERE trip_id = $1'),
+      ).toBe(0);
+      expect(await samples(trip)).toBe(0);
+      expect((await b.get(`/api/trips/${trip}`)).status).toBe(404);
+      // The saved plan the trip was started from is not touched.
+      expect(await count('SELECT count(*)::int AS n FROM trips WHERE id = $1', id)).toBe(1);
+    });
+  }
 });
 
 describe('deadlines after departure (DEC-45, FR-22)', () => {

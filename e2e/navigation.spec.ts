@@ -199,3 +199,52 @@ test('mocked: an active trip is resumed, and reroutes, deadlines and skips are e
   await expect(page.getByTestId('nav-stops').getByRole('listitem')).toHaveCount(1);
   expect(posted).toContain('stops/1/skip');
 });
+
+// Owner's final acceptance: on a short window (e.g. with DevTools open) the side panel is scrolled
+// down to "End trip"; the end-of-trip message must still come into view, not stay above it.
+test('mocked: the end-of-trip message is visible after ending from a scrolled panel', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  let ended = false;
+  await page.route('https://maps.googleapis.com/**', (r) => r.abort());
+  await page.route('**/api/**', async (route: Route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const summary = {
+      id: TRIP,
+      status: ended ? 'completed' : 'active',
+      retainInHistory: false,
+      originLabel: 'Current location',
+      destinationLabel: 'signal hill',
+      plannedStopMinutes: 10,
+      createdAt: '2026-12-21T14:55:00.000Z',
+    };
+    if (path === '/api/trips' && req.method() === 'GET')
+      return json({ trips: ended ? [] : [summary] });
+    if (path === `/api/trips/${TRIP}/navigation`) return json({ navigation: baseView });
+    if (path === `/api/trips/${TRIP}/complete`) {
+      ended = true;
+      return json({ kept: false });
+    }
+    if (req.method() === 'POST' && path.startsWith(`/api/trips/${TRIP}/`))
+      return json({ navigation: baseView });
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await expect(page.getByTestId('nav-resumed')).toBeVisible();
+  const endButton = page.getByRole('button', { name: 'End trip' });
+  await endButton.scrollIntoViewIfNeeded();
+  // The panel really is scrolled (otherwise this test would prove nothing).
+  expect(await page.locator('aside.panel').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  page.once('dialog', (d) => void d.accept());
+  await endButton.click();
+  const message = page.getByTestId('trip-ended');
+  await expect(message).toContainText(
+    'Trip completed. It was not kept, as your history setting says, and its route and positions were deleted.',
+  );
+  await expect(message).toBeInViewport({ ratio: 1 });
+});

@@ -409,7 +409,7 @@ and graceful handling when no location is available. CP8-UAT-02 was **withdrawn*
 | Browser, whole set (after all CP8 changes) | `npx playwright test`: 36 tests. Mocked API: planner-state 12, cp7-review 6, navigation 1. Live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation live journey 1. Live OpenAI + Google: ai-plan 2 | **36 passed** |
 | Clean install | Fresh clone of 238f59c with **isolated** databases and roles (`harinav_ci_*`, random passwords, port 3101, no API keys): `npm install`, `db:setup` (migrations 001–008), typecheck, build, `npm test`, `node dist/server.js` + smoke (health, session, trips, manual plan → `503 maps_not_configured`) | **Passed** (428 tests at that commit); isolated databases, roles and clone removed afterwards; the owner's databases untouched |
 | Log scan | About 4,000 dev-server log lines of this cycle | 0 coordinates, 0 emails, 0 keys/tokens, 0 request text, 0 saved labels |
-| Not run | Real driving (DEC-08: never claimed). Owner's targeted manual regression checklist (kept privately by the owner) | **Pending**: not marked passed until the owner confirms |
+| Not run | Real driving (DEC-08: never claimed). Owner's targeted manual regression checklist (kept privately by the owner) | Pending at the time; run by the owner later on 2026-12-21 (see "Owner's final manual acceptance testing" below) |
 
 **Which tests need real credentials.** `npm test`, the mocked browser specs (`planner-state`,
 `cp7-review`, mocked `navigation`) and CI need **none**. Real Google: `npm run test:live -w server`,
@@ -487,8 +487,91 @@ the old route and can be temporarily too early (README "Known limitations"). Ear
 navigation results (CP7, CP8 browser suite) remain as reported above; they were not repeated
 except for this scenario.
 
-**Not performed:** real-world field validation (driving with a phone). **Pending:** the project
-owner's personal acceptance run of the same scenario with Chrome DevTools.
+**Not performed:** real-world field validation (driving with a phone). The project owner's own run
+of the same scenario is reported in the next section.
+
+### 2026-12-21 — Owner's final manual acceptance testing
+
+**Personally verified by the project owner** in Chrome on the development app. The positions were
+**simulated** with Chrome DevTools location overrides (Sensors), while the Google Places and Routes
+services were **live**. No real-world driving was performed. Automated results are reported
+separately, above and in the table at the end of this section.
+
+| # | Scenario (owner's checklist) | Owner's result |
+|---|---|---|
+| 1 | A bare destination ("avalon mall") with location available, and with location unavailable | Passed |
+| 2 | Invalid destination ("take me to the zorvex") | Passed |
+| 3 | Typo correction ("take me to avlon mall") | Passed |
+| 4 | AI → manual planner sync: edits kept, confirmation before restoring the AI plan, recalculation required | Passed |
+| 5 | Saved plan with history OFF, kept after sign-out and sign-in and after "Delete all my trip history" | Passed |
+| 6 | Resolved place names ("tim hor" → Tim Hortons) in the planner and during navigation | Passed |
+| 7 | Near-deadline wording and the date of a next-day deadline | Passed |
+| 8 | Distance precision consistent | Passed |
+| 9 | Saved Home and Work used when named, with memory OFF; not used for an unrelated request | Passed |
+| 10 | Controlled navigation and automatic rerouting (the scenario above) | Passed, with one display defect (below) |
+
+Owner's navigation run (Arrive within 40 minutes; times as shown on screen):
+
+| Position | Remaining distance | Driving | Stops | ETA | Deadline |
+|---|---|---|---|---|---|
+| HN0 start | 5.3 km | 15 min | 10 min | 8:37 PM | 8:52 PM |
+| HN1 on leg 1 | 4.3 km | 12 min | 10 min | 8:35 PM | 8:52 PM |
+| HN2 at The Rooms | 3.5 km | 10 min | 10 min | 8:34 PM | 8:52 PM |
+| HN3 on leg 2 | 2.3 km | 6 min | 5 min | 8:26 PM | 8:52 PM |
+| HN4 after the reroute | 2.8 km | 9 min | 5 min | 8:30 PM | 8:52 PM |
+
+The owner confirmed:
+- automatic arrival at The Rooms and departure from it;
+- off-route detection and the recalculated route on the map;
+- ETA updates;
+- the order of the remaining stops and the unchanged deadline;
+- that after **End trip** the trip did not appear in history.
+
+The owner saw the first off-route warning but did not separately capture the second one or the
+brief "New route…" message.
+
+**Defect found and fixed: the end-of-trip message was not visible.** After **End trip**, the owner
+did not see the message "Trip completed. It was not kept, as your history setting says, and its
+route and positions were deleted."
+- *Cause:* the message was shown at the top of the side panel, but the panel stayed scrolled down to
+  where the End trip button had been. This happens in a short or narrow window, for example with
+  DevTools open. It was reproduced with a real browser at 1280×420 and 760×700; at 1280×720 the
+  message was visible.
+- *Fix:* `client/src/App.tsx` scrolls the message into view when it appears. Nothing else changed.
+- *Regression test:* `e2e/navigation.spec.ts`, "the end-of-trip message is visible after ending
+  from a scrolled panel" (mocked API, 1280×420). It **failed** without the fix and **passed** with
+  it. The real-browser reproduction (live Google) shows the message on screen at both sizes.
+
+**Database clean-up verified.**
+- Two new isolated integration tests in `server/test/integration/navigation.test.ts` (separate
+  `harinav_test` database) end a trip with **End trip** as a guest, and as a signed-in user with
+  history OFF. In both, the response says `kept: false`, and the navigated trip's rows in `trips`,
+  `trip_stops`, `active_trip_state` and `location_samples` are all gone. The saved plan it was
+  started from is kept (DEC-55). Both pass.
+- In the development database, a read-only check of the five trips from the reproduction runs found
+  no remaining rows in any of those tables, and no active trips. The owner's data was not modified.
+
+**Minor observations (non-blocking, not changed):**
+- The rounded durations of the individual legs can add up to one minute more than the total driving
+  time shown.
+- A large deadline margin is shown in minutes (e.g. "776 min") rather than hours and minutes.
+
+**Not retested in this final manual session:**
+- the resolved name shown after **Plan this trip again**. Fresh names in the re-plan draft are
+  covered by the integration test `tripPlans` (CP8-UAT-09);
+- the date shown with an ETA on another day. No dedicated automated test covers this display, and it
+  has not been verified separately since the CP8 fix (DEC-61). The next-day *deadline* date was
+  verified in scenario 7.
+
+**Not performed in this session:** the optional AI request-limit test. A mocked browser test
+covers it (UAT-07).
+
+| Automated checks after the fix | Result |
+|---|---|
+| `npm test` (server, real PostgreSQL, fake providers) | **435 passed** (27 files; +2 clean-up tests) |
+| Mocked browser specs (`planner-state`, `cp7-review`, mocked `navigation`) | **20 passed** |
+| Type check, Prettier | Clean |
+| CI and public-file check | See the commit's GitHub Actions run |
 
 ### Test data isolation
 

@@ -73,10 +73,17 @@ function AppShell() {
   const [navStarting, setNavStarting] = useState(false);
   const [navError, setNavError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const restoredFor = useRef<string | null>(null);
   const mode = planner.mode;
   const location = useCurrentLocation();
   const signedIn = !!session?.user;
+
+  // The end-of-trip message is shown at the top of the side panel, which may still be scrolled
+  // down to where "End trip" was: bring it into view so it is not missed.
+  useEffect(() => {
+    if (notice && view !== 'navigation') noticeRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [notice, view]);
 
   // ------------------------------------------------------------ view changes
   const go = useCallback((next: View) => {
@@ -417,7 +424,7 @@ function AppShell() {
           )}
 
           {notice && view !== 'navigation' && (
-            <p className="notice" role="status" data-testid="trip-ended">
+            <p className="notice" role="status" data-testid="trip-ended" ref={noticeRef}>
               {notice}{' '}
               <button type="button" className="link small" onClick={() => setNotice(null)}>
                 Dismiss
