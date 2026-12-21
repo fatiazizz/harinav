@@ -167,7 +167,12 @@ function AppShell() {
   }
 
   async function removeAllTrips() {
-    if (!window.confirm('Delete all your trips? This cannot be undone.')) return;
+    if (
+      !window.confirm(
+        'Delete all your trip history (finished, active and unsaved trips)? Saved plans stay. This cannot be undone.',
+      )
+    )
+      return;
     setListError(null);
     try {
       await apiDelete('/trips?all=true');
@@ -270,9 +275,7 @@ function AppShell() {
     },
     retention: !signedIn
       ? 'A saved plan is kept in this guest session (24 h of inactivity, 7 days at most).'
-      : session?.privacy?.saveTripHistory
-        ? 'A saved plan stays in My trips until you delete it.'
-        : 'Trip history is off, so a saved plan is kept only until you sign out.',
+      : 'A saved plan stays in My trips until you delete it, also after you sign out. It keeps the places and your settings only; routes and times are fetched fresh when you use it.',
   };
 
   /** E01: the same places and options in the planner, from the current location. */

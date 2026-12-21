@@ -215,6 +215,28 @@ export async function finalisePlan(input: FinaliseInput): Promise<FinaliseResult
     stopMinutes: durations.map((d) => d.minutes),
     departureTime: departureAt,
   });
+  // CP8-UAT-03: Google's times are used as they are; when the stops add much more
+  // driving than the direct route, the plan says so plainly (and why, when known).
+  const direct = state.routes.find(
+    (r) =>
+      r.direct?.origin === proposal.origin.ref && r.direct.destination === proposal.destination.ref,
+  );
+  if (direct && stops.length > 0) {
+    const added = totals.drivingSeconds - direct.durationSeconds;
+    if (added >= 10 * 60 && added >= direct.durationSeconds * 0.5) {
+      const options =
+        direct.direct!.avoidHighways !== prefs.avoidHighways ||
+        direct.direct!.avoidTolls !== prefs.avoidTolls
+          ? ' Part of the difference comes from your route options (tolls or highways), which apply to the final route.'
+          : '';
+      notes.push(
+        `The stops add about ${Math.round(added / 60)} min of driving compared with going straight there ` +
+          `(${Math.round(direct.durationSeconds / 60)} min). Google's estimate for this order of stops is used as it is: ` +
+          `a stop that is close to the route line can still need a longer drive, for example when it is ` +
+          `behind an earlier stop or on the other side of a main road.${options}`,
+      );
+    }
+  }
   const feasibility = checkFeasibility({
     eta: new Date(totals.eta),
     deadline: deadlineAt,

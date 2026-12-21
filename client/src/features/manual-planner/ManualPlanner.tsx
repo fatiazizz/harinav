@@ -9,7 +9,13 @@ import {
   type StopCategory,
   type TripPlan,
 } from '../../api/client';
-import { CATEGORY_LABELS, formatClock, formatDuration, formatKm } from '../../lib/format';
+import {
+  CATEGORY_LABELS,
+  formatClock,
+  formatDuration,
+  formatKm,
+  spareText,
+} from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
 import { PlanActions, RouteChoice, type PlanContext } from '../planning/PlanActions';
 import {
@@ -377,6 +383,12 @@ export function ManualPlanner({ location, ctx, savedPlaces }: Props) {
 
       <DeadlineFields />
 
+      {!result && draft.needsReplan && (
+        <p className="field-hint" role="status" data-testid="needs-replan">
+          You changed the trip, so the earlier route no longer applies. Plan the route again to
+          check the times before you start or save it.
+        </p>
+      )}
       <div className="button-row">
         <button type="button" className="primary" disabled={!canPlan} onClick={plan}>
           {busy === 'planning' ? 'Planning route…' : result ? 'Plan again' : 'Plan route'}
@@ -425,7 +437,12 @@ export function ManualPlanner({ location, ctx, savedPlaces }: Props) {
 }
 
 function pickedToRef(p: PickedPlace) {
-  return { placeId: p.placeId, label: p.label, displayName: p.displayName.slice(0, 200) };
+  return {
+    placeId: p.placeId,
+    label: p.label,
+    displayName: p.displayName.slice(0, 200),
+    ...(p.labelSource ? { labelSource: p.labelSource } : {}),
+  };
 }
 
 export function PlanSummary({ plan }: { plan: TripPlan }) {
@@ -562,7 +579,7 @@ function DeadlineCheck({ plan }: { plan: TripPlan }) {
   if (!f || f.status === 'no_deadline' || (plan as AgentTripPlan).agent) return null;
   return f.status === 'feasible' ? (
     <p className="ok" data-testid="deadline-check">
-      Arrives before {formatClock(f.deadline)} with {f.spareMinutes} min to spare.
+      On time: arrives {spareText(f.spareMinutes)} ({formatClock(f.deadline)}).
     </p>
   ) : (
     <div className="conflict" role="alert" data-testid="deadline-check">

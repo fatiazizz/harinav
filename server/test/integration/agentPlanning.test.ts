@@ -464,6 +464,52 @@ describe('ownership, concurrency and limits (FR-33, AR-16)', () => {
     const third = await post(cookie, '/api/trips/plan', body, limited);
     expect(third.status).toBe(429);
     expect(third.body.error.limit).toBe('ai_plan_daily');
+    // CP8-UAT-07: which allowance, and when it is back (no infrastructure details).
+    expect(third.body.error.message).toMatch(/today's AI planning requests.*try again in about/);
+    expect(third.body.error.retryAfterSeconds).toBeGreaterThan(0);
+    expect(Date.parse(third.body.error.resetAt)).toBeGreaterThan(Date.now());
+  });
+
+  it('CP8-UAT-07: an AI limit does not block account or manual-planning requests', async () => {
+    const limited = createApp({ rateLimits: { aiPlanPerIpHour: 1 } });
+    const res0 = await request(limited).get('/api/session');
+    const cookie = (res0.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    useModel([final({ kind: 'cannot_plan', message: 'No.', candidate_refs: [] })]);
+    const ok = await post(
+      cookie,
+      '/api/trips/plan',
+      { text: MULTI, timeZone: TZ, location: null },
+      limited,
+    );
+    await settled(ok.body.workflowId);
+    const blocked = await post(
+      cookie,
+      '/api/trips/plan',
+      { text: MULTI, timeZone: TZ, location: null },
+      limited,
+    );
+    expect(blocked.body.error.limit).toBe('ai_plan_ip');
+    expect(blocked.body.error.message).toMatch(/this hour's AI planning requests/);
+    expect((await request(limited).get('/api/session').set('Cookie', cookie)).status).toBe(200);
+    expect((await request(limited).get('/api/trips').set('Cookie', cookie)).status).toBe(200);
+  });
+
+  it('development has higher request limits than production; sign-in limits are the same', async () => {
+    const { defaultRateLimits, DEFAULT_RATE_LIMITS } =
+      await import('../../src/middleware/rateLimits.js');
+    const dev = defaultRateLimits('development');
+    expect(defaultRateLimits('production')).toEqual(DEFAULT_RATE_LIMITS);
+    expect(defaultRateLimits('test')).toEqual(DEFAULT_RATE_LIMITS);
+    expect(dev.aiPlanPerIpHour).toBeGreaterThan(DEFAULT_RATE_LIMITS.aiPlanPerIpHour);
+    expect(dev.loginPerIpHour).toBe(DEFAULT_RATE_LIMITS.loginPerIpHour);
+    const { CAP_DEFAULTS } = await import('../../src/config/env.js');
+    expect(CAP_DEFAULTS.development).toMatchObject({
+      MAPS_DAILY_CAP_TEXT_SEARCH: 1000,
+      MAPS_DAILY_CAP_AUTOCOMPLETE: 2000,
+      MAPS_DAILY_CAP_PLACE_DETAILS: 1000,
+      MAPS_DAILY_CAP_ROUTES: 1000,
+    });
+    expect(CAP_DEFAULTS.production.MAPS_DAILY_CAP_TEXT_SEARCH).toBe(60);
   });
 });
 

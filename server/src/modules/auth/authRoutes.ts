@@ -70,7 +70,8 @@ export const requireUser: RequestHandler = (req, _res, next) => {
 
 async function countRetainedTrips(userId: string): Promise<number> {
   const { rows } = await pool.query<{ n: number }>(
-    'SELECT count(*)::int AS n FROM trips WHERE user_id = $1 AND retain_in_history',
+    // History only: saved plans are not history and are kept either way (DEC-46 revised).
+    'SELECT count(*)::int AS n FROM trips WHERE user_id = $1 AND retain_in_history AND NOT saved_plan',
     [userId],
   );
   return rows[0]!.n;

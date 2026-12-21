@@ -1,5 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError, apiGet, type LatLng, type SavedPlace, type Suggestion } from '../../api/client';
+import {
+  ApiError,
+  apiGet,
+  type LabelSource,
+  type LatLng,
+  type SavedPlace,
+  type Suggestion,
+} from '../../api/client';
 
 /** A place the user picked from Google's suggestions. */
 export interface PickedPlace {
@@ -8,6 +15,8 @@ export interface PickedPlace {
   label: string;
   /** Google's name: shown while planning only. */
   displayName: string;
+  /** CP8-UAT-09: typed search text, a saved-place alias, or the AI request's words. */
+  labelSource?: LabelSource;
   secondaryText: string;
   /** Approximate area (about 1 km), only when looked up; used to rank later suggestions. */
   area?: LatLng;
@@ -129,6 +138,7 @@ export function PlaceInput({
     onChange({
       placeId: p.placeId,
       label: p.label,
+      labelSource: 'alias',
       displayName: p.label,
       secondaryText: 'Saved place',
     });
@@ -150,6 +160,7 @@ export function PlaceInput({
     const picked: PickedPlace = {
       placeId: s.placeId,
       label: text.trim().slice(0, 200) || s.mainText,
+      labelSource: 'typed',
       displayName: s.mainText || s.secondaryText,
       secondaryText: s.secondaryText,
     };

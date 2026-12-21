@@ -37,6 +37,8 @@ export interface RouteEntry {
   distanceMeters: number;
   durationSeconds: number;
   trafficAware: boolean;
+  /** The first estimate: origin straight to the destination, no stops (CP8-UAT-03). */
+  direct?: { origin: string; destination: string; avoidTolls: boolean; avoidHighways: boolean };
 }
 
 export interface StepRecord {
@@ -322,6 +324,16 @@ export async function runTool(
         distanceMeters: route.distanceMeters,
         durationSeconds: route.durationSeconds,
         trafficAware: route.trafficAware,
+        ...(a.stops.length === 0
+          ? {
+              direct: {
+                origin: a.origin,
+                destination: a.destination,
+                avoidTolls: a.avoid_tolls ?? false,
+                avoidHighways: a.avoid_highways ?? false,
+              },
+            }
+          : {}),
       };
       ctx.state.routes.push(entry);
       const routed = [a.origin, ...a.stops, a.destination].filter((r) => r !== 'CURRENT_LOCATION');

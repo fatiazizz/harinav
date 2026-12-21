@@ -63,8 +63,12 @@ test('turning history on and off, with the "kept trips" explanation', async ({ p
     await route.fulfill({ response: res, json: { ...body, keptTrips: 2 } });
   });
   await page.getByLabel(/Save my trip history/).uncheck();
-  await expect(page.getByText(/Your 2 saved trips are kept until you delete them/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Delete all my trips' }).first()).toBeVisible();
+  await expect(
+    page.getByText(/Your 2 trips in history are kept until you delete them/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Delete all my trip history' }).first(),
+  ).toBeVisible();
 });
 
 test('guest trips after sign-in: nothing is selected or moved without the user', async ({

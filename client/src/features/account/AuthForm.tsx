@@ -103,8 +103,9 @@ export function AuthForm({ onDone, onCancel }: Props) {
                   <strong>Save my trip history</strong>
                   <span className="muted small">
                     {' '}
-                    Keep your trips after you sign out: your own labels, times and stop times. When
-                    off, a trip is removed when it ends or when you sign out.
+                    Keep your finished trips after you sign out: your own labels, times and stop
+                    times. When off, a trip is removed when it ends or when you sign out. Plans you
+                    save for later are kept either way, until you delete them.
                   </span>
                 </span>
               </label>

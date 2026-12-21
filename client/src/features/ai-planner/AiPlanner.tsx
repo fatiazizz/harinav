@@ -6,11 +6,17 @@ import {
   type Alternative,
   type WorkflowView,
 } from '../../api/client';
-import { formatClock } from '../../lib/format';
+import { formatClock, spareText } from '../../lib/format';
 import type { LocationState } from '../location/useCurrentLocation';
 import { PlanSummary } from '../manual-planner/ManualPlanner';
 import { PlanActions, RouteChoice, type PlanContext } from '../planning/PlanActions';
-import { hasContent, usePlanner, useRefreshWorkflow } from '../planning/plannerStore';
+import {
+  aiHandOver,
+  aiSuperseded,
+  hasContent,
+  usePlanner,
+  useRefreshWorkflow,
+} from '../planning/plannerStore';
 
 const MAX_TEXT = 1000;
 /** How long "Plan with AI" waits for a location that is still being found. */
@@ -43,11 +49,14 @@ export function AiPlanner({ location, ctx }: Props) {
   const refresh = useRefreshWorkflow();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** CP8-UAT-07: an AI request allowance ran out; the typed request is kept. */
+  const [limited, setLimited] = useState(false);
   const [waitingForLocation, setWaitingForLocation] = useState(false);
 
   const loc = location.state;
   const gps = loc.status === 'ready' ? loc.position : null;
   const processing = workflow?.status === 'processing';
+  const superseded = aiSuperseded(state);
 
   // On returning to this tab, re-read the workflow from our database (no AI or
   // Google calls), so a run that finished meanwhile shows its result.
@@ -59,10 +68,12 @@ export function AiPlanner({ location, ctx }: Props) {
   async function act<T>(label: string, fn: () => Promise<T>): Promise<T | null> {
     setBusy(label);
     setError(null);
+    setLimited(false);
     try {
       return await fn();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
+      setLimited(e instanceof ApiError && e.code === 'rate_limited');
       return null;
     } finally {
       setBusy(null);
@@ -256,7 +267,46 @@ export function AiPlanner({ location, ctx }: Props) {
         </div>
       )}
 
-      {workflow?.status === 'awaiting_confirmation' && workflow.plan && (
+      {workflow?.status === 'awaiting_confirmation' && workflow.plan && superseded && (
+        <div className="transfer-offer" role="status" data-testid="ai-superseded">
+          <p>
+            You changed this trip in <strong>Plan it myself</strong>. That edited version is your
+            current trip; the AI plan below is shown for reference only and cannot be started or
+            saved.
+          </p>
+          <div className="button-row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => dispatch({ type: 'mode', mode: 'manual' })}
+            >
+              Go to my edited trip
+            </button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                const handOver = aiHandOver(state.ai);
+                if (
+                  handOver &&
+                  window.confirm('Restore the AI plan? This replaces the changes you made.')
+                ) {
+                  dispatch({ type: 'transfer/apply', ...handOver });
+                  dispatch({ type: 'mode', mode: 'ai' });
+                }
+              }}
+            >
+              Restore the AI plan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {workflow?.status === 'awaiting_confirmation' && workflow.plan && superseded && (
+        <PlanSummary plan={workflow.plan} />
+      )}
+
+      {workflow?.status === 'awaiting_confirmation' && workflow.plan && !superseded && (
         <>
           <PlanSummary plan={workflow.plan} />
           <RouteChoice
@@ -278,6 +328,18 @@ export function AiPlanner({ location, ctx }: Props) {
       {error && (
         <p className="error" role="alert">
           {error}
+        </p>
+      )}
+      {limited && (
+        <p className="field-hint" data-testid="ai-limited">
+          Your request is kept, so you can send it again later. Planning by hand still works now:{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => dispatch({ type: 'mode', mode: 'manual' })}
+          >
+            Plan it myself
+          </button>
         </p>
       )}
 
@@ -442,7 +504,7 @@ function AgentDetails({
       )}
       {f.status === 'feasible' && (
         <p className="ok">
-          Arrives before {formatClock(f.deadline)} with {f.spareMinutes} min to spare.
+          On time: arrives {spareText(f.spareMinutes)} ({formatClock(f.deadline)}).
         </p>
       )}
       {f.status === 'infeasible' && (

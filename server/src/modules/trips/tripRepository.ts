@@ -242,15 +242,23 @@ export async function getTripForDisplay(
   const trip = await getTrip(session, tripId);
   if (!trip) return null;
   const missing = trip.stops.filter((s) => !s.displayName && s.placeId);
-  if (missing.length === 0) return trip;
-  const names = await freshNames(missing.map((s) => s.placeId));
+  const names = missing.length ? await freshNames(missing.map((s) => s.placeId)) : new Map();
+  const stops = trip.stops.map((s) =>
+    !s.displayName && s.placeId && names.has(s.placeId)
+      ? { ...s, displayName: names.get(s.placeId)!.name as string }
+      : s,
+  );
+  // A default title never shows typed search text when the place's name is known.
+  const shown = (kind: string, fallback: string) => {
+    const stop = stops.find((s) => s.type === kind);
+    return stop?.labelSource === 'typed' && stop.displayName ? stop.displayName : fallback;
+  };
   return {
     ...trip,
-    stops: trip.stops.map((s) =>
-      !s.displayName && s.placeId && names.has(s.placeId)
-        ? { ...s, displayName: names.get(s.placeId)!.name }
-        : s,
-    ),
+    stops,
+    title:
+      trip.customName ??
+      `${shown('origin', trip.originLabel)} → ${shown('destination', trip.destinationLabel)}`,
   };
 }
 

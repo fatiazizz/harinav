@@ -290,14 +290,16 @@ describe('trip history (FR-14, FR-15, DEC-32, DEC-33)', () => {
   it('turning history OFF keeps existing trips and says how many; deleting is a separate choice', async () => {
     const b = new Browser();
     await b.register('ana@example.com', { saveTripHistory: true, savePreferences: false });
-    await b.trip('one');
-    await b.trip('two');
+    for (const label of ['one', 'two']) {
+      await b.send('post', `/api/trips/${await b.navigate(label)}/complete`);
+    }
+    await b.trip('a saved plan'); // not history: not counted, and kept either way
     const off = await b.send('patch', '/api/account/privacy', { saveTripHistory: false });
     expect(off.body).toEqual({
       privacy: { saveTripHistory: false, savePreferences: false },
       keptTrips: 2,
     });
-    expect(await tripCount()).toBe(2);
+    expect(await tripCount()).toBe(3);
     // New trips now follow history OFF.
     const t3 = await b.trip('three');
     expect((await b.get(`/api/trips/${t3}`)).body.trip.retainInHistory).toBe(false);

@@ -40,7 +40,12 @@ export function PrivacyPanel({ privacy, onChanged }: Props) {
   }
 
   async function deleteAll() {
-    if (!window.confirm('Delete all your trips? This cannot be undone.')) return;
+    if (
+      !window.confirm(
+        'Delete all your trip history (finished, active and unsaved trips)? Saved plans stay. This cannot be undone.',
+      )
+    )
+      return;
     setBusy(true);
     try {
       await apiDelete('/trips?all=true');
@@ -67,7 +72,8 @@ export function PrivacyPanel({ privacy, onChanged }: Props) {
           <strong>Save my trip history</strong>
           <span className="muted small">
             {' '}
-            When off, new trips are removed when they end or when you sign out.
+            When off, new trips are removed when they end or when you sign out. Plans you save for
+            later are kept either way, until you delete them.
           </span>
         </span>
       </label>
@@ -89,12 +95,12 @@ export function PrivacyPanel({ privacy, onChanged }: Props) {
       {keptTrips !== null && keptTrips > 0 && (
         <div className="notice" role="status">
           <p>
-            History is now off for new trips. Your {keptTrips} saved{' '}
-            {keptTrips === 1 ? 'trip is' : 'trips are'} kept until you delete{' '}
-            {keptTrips === 1 ? 'it' : 'them'}.
+            History is now off for new trips. Your {keptTrips}{' '}
+            {keptTrips === 1 ? 'trip in history is' : 'trips in history are'} kept until you delete{' '}
+            {keptTrips === 1 ? 'it' : 'them'}. Saved plans are not affected.
           </p>
           <button type="button" className="secondary" disabled={busy} onClick={deleteAll}>
-            Delete all my trips
+            Delete all my trip history
           </button>
         </div>
       )}

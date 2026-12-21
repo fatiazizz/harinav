@@ -112,10 +112,32 @@ export const STOP_CATEGORIES = [
 ] as const;
 export type StopCategory = (typeof STOP_CATEGORIES)[number];
 
+/**
+ * Where a label came from (CP8-UAT-09): the user's words in an AI request, text typed
+ * into a search box (never shown as the place's name), or a saved-place alias.
+ */
+export type LabelSource = 'words' | 'typed' | 'alias';
+
+/** The name to show for a place: Google's current name, else the user's label. */
+export function placeName(p: { label: string; displayName: string | null }): string {
+  return p.displayName || p.label;
+}
+
+/** The user's own words worth showing beside the name ("Esso (gas)", "… (Home)"). */
+export function aliasNote(p: {
+  label: string;
+  displayName: string | null;
+  labelSource?: LabelSource | string;
+}): string | null {
+  if (!p.displayName || p.labelSource === 'typed') return null;
+  return p.label.trim().toLowerCase() === p.displayName.trim().toLowerCase() ? null : p.label;
+}
+
 export interface PlanPoint {
   kind: 'origin' | 'stop' | 'destination';
   label: string;
   displayName: string | null;
+  labelSource?: LabelSource;
   placeId: string | null;
   location: LatLng;
   category: StopCategory | null;
@@ -189,6 +211,7 @@ export interface Trip {
     type: 'origin' | 'waypoint' | 'destination';
     label: string;
     displayName: string | null;
+    labelSource?: LabelSource;
     category: string | null;
     durationMinutes: number | null;
     status: string;
@@ -234,6 +257,7 @@ export interface AgentTripPlan extends TripPlan {
 export interface PrefillPlace {
   placeId: string;
   label: string;
+  labelSource?: LabelSource;
   displayName: string;
   secondaryText: string;
 }
@@ -347,6 +371,7 @@ export interface NavigationView {
     kind: 'stop' | 'destination';
     label: string;
     displayName: string | null;
+    labelSource?: LabelSource;
     location: LatLng;
     minutes: number;
     status: StopStatus;
@@ -355,6 +380,7 @@ export interface NavigationView {
     seq: number;
     label: string;
     displayName: string | null;
+    labelSource?: LabelSource;
     kind: string;
     status: StopStatus;
   } | null;

@@ -2,12 +2,13 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
+import { env } from './config/env.js';
 import { logger } from './lib/logger.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requireSameOrigin } from './middleware/originCheck.js';
 import {
   createRateLimiters,
-  DEFAULT_RATE_LIMITS,
+  defaultRateLimits,
   type RateLimitConfig,
 } from './middleware/rateLimits.js';
 import { loadSession } from './middleware/session.js';
@@ -25,7 +26,7 @@ export interface AppOptions {
 }
 
 export function createApp(options: AppOptions = {}) {
-  const limits = createRateLimiters({ ...DEFAULT_RATE_LIMITS, ...options.rateLimits });
+  const limits = createRateLimiters({ ...defaultRateLimits(env.NODE_ENV), ...options.rateLimits });
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');

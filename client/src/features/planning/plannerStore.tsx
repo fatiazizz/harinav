@@ -14,6 +14,7 @@ import {
   type DeadlineSpec,
   type LatLng,
   type ManualPrefill,
+  type PrefillPlace,
   type PlanResponse,
   type StopCategory,
   type TripPlan,
@@ -68,6 +69,8 @@ export interface ManualDraft {
   plannedFrom: LatLng | null;
   /** True once the user changed anything by hand since the last fill or reset. */
   edited: boolean;
+  /** CP8-UAT-05: a planned route was discarded by a change; it must be planned again. */
+  needsReplan: boolean;
   /** Which AI hand-over filled this draft (workflow id + content signature). */
   sourceKey: string | null;
 }
@@ -152,6 +155,7 @@ export const emptyManual = (): ManualDraft => ({
   result: null,
   plannedFrom: null,
   edited: false,
+  needsReplan: false,
   sourceKey: null,
 });
 
@@ -183,16 +187,12 @@ export function transferKey(workflowId: string, prefill: ManualPrefill) {
 
 /** Builds a manual draft from the AI hand-over. */
 export function draftFromPrefill(p: ManualPrefill, sourceKey: string): ManualDraft {
-  const place = (x: {
-    placeId: string;
-    label: string;
-    displayName: string;
-    secondaryText: string;
-  }) => ({
+  const place = (x: PrefillPlace) => ({
     placeId: x.placeId,
     label: x.label,
     displayName: x.displayName,
     secondaryText: x.secondaryText,
+    ...(x.labelSource ? { labelSource: x.labelSource } : {}),
   });
   return {
     ...emptyManual(),
@@ -306,7 +306,14 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
     case 'manual/edit':
       return {
         ...state,
-        manual: { ...state.manual, ...action.patch, result: null, plannedFrom: null, edited: true },
+        manual: {
+          ...state.manual,
+          ...action.patch,
+          result: null,
+          plannedFrom: null,
+          edited: true,
+          needsReplan: state.manual.needsReplan || state.manual.result !== null,
+        },
         pendingTransfer: null,
       };
     case 'manual/auto':
@@ -317,7 +324,12 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
     case 'manual/result':
       return {
         ...state,
-        manual: { ...state.manual, result: action.result, plannedFrom: action.plannedFrom },
+        manual: {
+          ...state.manual,
+          result: action.result,
+          plannedFrom: action.plannedFrom,
+          needsReplan: false,
+        },
       };
     case 'manual/patchPlan':
       return state.manual.result
@@ -337,6 +349,17 @@ export function plannerReducer(state: PlannerState, action: PlannerAction): Plan
     case 'resetAll':
       return initialPlannerState();
   }
+}
+
+/**
+ * CP8-UAT-05: the AI plan was copied to "Plan it myself" and then changed there. The
+ * edited trip is the current one; the AI plan is kept for reference (and can be
+ * restored), but it can no longer be started or saved, so two different versions of
+ * the same trip are never both actionable.
+ */
+export function aiSuperseded(state: PlannerState): boolean {
+  const w = state.ai.workflow;
+  return !!w && state.manual.edited && !!state.manual.sourceKey?.startsWith(`${w.id}:`);
 }
 
 /** The plan to draw on the map for the visible planner. */

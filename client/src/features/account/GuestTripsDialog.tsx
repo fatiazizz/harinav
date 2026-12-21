@@ -78,7 +78,7 @@ export function GuestTripsDialog({ historyOn, onClose }: Props) {
       <p className="muted small">
         {historyOn
           ? 'Your trip history is on, so moved trips are kept until you delete them.'
-          : 'Your trip history is off, so moved trips are kept only until you sign out or they end.'}{' '}
+          : 'Your trip history is off, so moved trips are kept only until you sign out or they end; saved plans are kept until you delete them.'}{' '}
         Trips you do not move are deleted with the guest session.
       </p>
       <ul className="guest-trips">

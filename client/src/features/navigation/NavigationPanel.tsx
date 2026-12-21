@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, apiPost, type LatLng, type NavigationView } from '../../api/client';
+import {
+  aliasNote,
+  ApiError,
+  apiPost,
+  placeName,
+  type LatLng,
+  type NavigationView,
+} from '../../api/client';
 import { formatClock, formatDuration, formatKm } from '../../lib/format';
 
 export interface Fix {
@@ -152,7 +159,9 @@ export function NavigationPanel({ view, resumed, onView, onPosition, onEnded }: 
   }
 
   const next = view.next;
-  const nextName = next ? (next.displayName ?? next.label) : null;
+  // CP8-UAT-09: the place's name everywhere; a typed search fragment is never shown.
+  const nextName = next ? placeName(next) : null;
+  const nextNote = next && next.kind === 'stop' ? aliasNote(next) : null;
   const destination = view.stops[view.stops.length - 1]!;
   const stopsAhead = view.stops.filter((s) => s.status === 'pending' || s.status === 'arrived');
 
@@ -169,14 +178,12 @@ export function NavigationPanel({ view, resumed, onView, onPosition, onEnded }: 
 
       <div className="nav-next" data-testid="nav-next">
         {view.arrivedAtDestination ? (
-          <strong>You have arrived at {destination.displayName ?? destination.label}.</strong>
+          <strong>You have arrived at {placeName(destination)}.</strong>
         ) : next ? (
           <>
             <span className="muted small">{next.status === 'arrived' ? 'At' : 'Next'}</span>{' '}
             <strong>{nextName}</strong>
-            {next.kind === 'stop' && next.displayName && next.displayName !== next.label && (
-              <span className="muted small"> ({next.label})</span>
-            )}
+            {nextNote && <span className="muted small"> ({nextNote})</span>}
           </>
         ) : null}
       </div>
@@ -213,7 +220,7 @@ export function NavigationPanel({ view, resumed, onView, onPosition, onEnded }: 
             disabled={busy}
             onClick={() => void act(`/trips/${tripId}/stops/${next.seq}/done`)}
           >
-            Done at {next.label}
+            Done at {nextName}
           </button>
           <button
             type="button"
@@ -222,7 +229,7 @@ export function NavigationPanel({ view, resumed, onView, onPosition, onEnded }: 
             onClick={() =>
               void act(
                 `/trips/${tripId}/stops/${next.seq}/skip`,
-                `Skip ${next.label}? The route will be recalculated without it.`,
+                `Skip ${nextName}? The route will be recalculated without it.`,
               )
             }
           >
@@ -235,7 +242,7 @@ export function NavigationPanel({ view, resumed, onView, onPosition, onEnded }: 
       <ol className="nav-stops" data-testid="nav-stops">
         {stopsAhead.map((s) => (
           <li key={s.seq}>
-            {s.displayName ?? s.label}
+            {placeName(s)}
             <span className="muted small">
               {s.kind === 'destination' ? ' · destination' : ` · ${s.minutes} min stop`}
               {s.status === 'arrived' && ' · you are here'}
@@ -310,8 +317,8 @@ function DeadlineLine({ deadline }: { deadline: NonNullable<NavigationView['dead
     deadline.status === 'late'
       ? `about ${deadline.minutes} min late`
       : deadline.status === 'at_risk'
-        ? `at risk: ${deadline.minutes} min to spare`
-        : `on time, ${deadline.minutes} min to spare`;
+        ? `at risk: ${deadline.minutes > 0 ? `${deadline.minutes} min` : 'less than a minute'} to spare`
+        : `on time, ${deadline.minutes > 0 ? `${deadline.minutes} min` : 'less than a minute'} to spare`;
   return (
     <p className={`deadline deadline--${deadline.status}`} data-testid="nav-deadline">
       Arrive by <strong>{formatClock(deadline.at)}</strong> ({basis}): {state}.
@@ -331,7 +338,7 @@ function Notice({ view }: { view: NavigationView }) {
     reroute_failed:
       'A new route could not be calculated right now, so the previous one is still shown. HariNav will try again.',
     inaccurate: `Your location was not precise enough (±${view.accuracyM ?? '?'} m), so this update was not used.`,
-    arrived_stop: next ? `You have arrived at ${next.displayName ?? next.label}.` : undefined,
+    arrived_stop: next ? `You have arrived at ${placeName(next)}.` : undefined,
     left_stop: 'On to the next stop.',
     stop_done: 'Stop marked as done.',
     stop_skipped: 'Stop skipped. The route was recalculated without it.',

@@ -358,3 +358,54 @@ describe('CP8-UAT-01: a request that is only a place name is the destination', (
     expect(findAliases('Home Depot', [home]).named).toEqual([]);
   });
 });
+
+describe('CP8-UAT-03: a large detour from stops is explained, never hidden or changed', () => {
+  it('the plan says how much driving the stops add, using Google’s times as they are', async () => {
+    const model = new ScriptedModel([
+      tools(geocode('Avalon Mall')),
+      tools(route()),
+      tools(
+        call('search_nearby_places', {
+          category: 'gas_station',
+          keyword: null,
+          near: null,
+          along_route: 'route:1',
+          max_results: 3,
+        }),
+        call('search_nearby_places', {
+          category: 'coffee',
+          keyword: null,
+          near: null,
+          along_route: 'route:1',
+          max_results: 3,
+        }),
+      ),
+      (msgs) => {
+        const refs = msgs
+          .filter((m) => m.role === 'tool')
+          .flatMap((m) =>
+            m.role === 'tool' ? [...m.content.matchAll(/place:\d+/g)].map((x) => x[0]) : [],
+          );
+        const [gas, coffee] = [refs.find((r) => r !== 'place:1')!, refs.at(-1)!];
+        return tools(
+          call(
+            'save_trip',
+            proposal({
+              stops: [
+                { ref: gas, label: 'gas', category: 'gas_station', user_minutes: null },
+                { ref: coffee, label: 'coffee', category: 'coffee', user_minutes: null },
+              ],
+            }),
+          ),
+        );
+      },
+    ]);
+    const out = await run(model, 'take me to Avalon Mall, stop for gas and coffee');
+    if (out.status !== 'awaiting_confirmation') throw new Error(out.status);
+    // Fixture: 6 min per leg; direct 6 min, with two stops 18 min of driving.
+    expect(out.plan.totals.drivingSeconds).toBe(18 * 60);
+    expect(out.plan.agent.notes.join(' ')).toMatch(
+      /stops add about 12 min of driving compared with going straight there \(6 min\)/,
+    );
+  });
+});

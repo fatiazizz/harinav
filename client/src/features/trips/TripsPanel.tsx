@@ -102,7 +102,7 @@ export function TripsPanel({
       )}
       {trips.length > 0 && (
         <button type="button" className="link small" onClick={onDeleteAll}>
-          Delete all my trips
+          Delete all my trip history
         </button>
       )}
     </section>
@@ -166,9 +166,7 @@ export function TripDetail({
     trip.status === 'planned'
       ? !session?.user
         ? 'Kept in this guest session (24 h of inactivity, 7 days at most).'
-        : trip.retainInHistory
-          ? 'Kept until you delete it. Its route preview is removed after 30 days; the places stay.'
-          : 'Trip history is off, so this plan is kept only until you sign out.'
+        : 'Kept until you delete it, also after you sign out (whatever your history setting). Only the places and your settings are kept; the route and times are fetched fresh when you use it.'
       : trip.status === 'active'
         ? null
         : 'Kept in your trip history without the route or your positions.';
