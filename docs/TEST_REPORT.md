@@ -353,7 +353,7 @@ precise enough" and the app says so.
 | Kind | What ran | Result |
 |---|---|---|
 | Automated, whole server suite | `npm test` (unit + integration, real PostgreSQL, fake/fixture providers); new: `placeMatch` (destination matching), `destinationChecks` (R01, R03, R10, R11 incl. the recorded UAT sequences and live findings), `deadlineText`, `fuelWords`, `tripPlans` (14: start vs save, saved-plan copy, names, plan again, clean-up), `savedPlaces` unit (14) and integration (5), `routeOptions` (6) | **404 passed** (26 files) |
-| CI (GitHub Actions) | type check, tests, mocked evaluation on push of 007782c | **Passed** |
+| CI (GitHub Actions) | type check, tests, mocked evaluation on push of 12c0321 | **Passed** |
 | AI evaluation, live OpenAI + fixture maps | MODEL_SELECTION §11: round 1 found 2 defects (R03 gas vs saved EV 0/2, R10 typo 1/2); round 2 after backend fixes 12/12 | Passed after fixes; about USD 0.04 |
 | Browser, mocked API (no OpenAI/Google) | `e2e/cp7-review.spec.ts` (6): R04 Home/Back/Close keep the draft; R02 deadline handed over and conflict blocks start/save; E02 route choice + R09 save with a name + E04 rename; E01 plan again; E03 saved places in place fields and panel; guests have no saved places. `navigation.spec.ts` mocked: leaving the navigation view keeps it running, banner returns. `planner-state.spec.ts` updated for the new buttons | **Passed** |
 | Browser, live Google | `guest-manual-plan` (2), `accounts` (3), `preferences` (3), `search-bias` (6), `navigation` live journey (now started directly from the plan) | **Passed** (one test locator corrected and re-run) |
@@ -362,13 +362,13 @@ precise enough" and the app says so.
 | AI evaluation, assessment example | "Make three stops: gas, a pharmacy and coffee, and get there within 20 minutes." (2 runs): one asked for the destination (none given), one planned the three stops and reported the deadline as infeasible | Passed (both acceptable) |
 | Not run | Real driving test (not done, DEC-08). Owner's manual regression checklist (CP8 report) | Owner's step |
 
-**Final regression for CP8 (2026-12-21, after all fixes, commit d9f90b1):**
+**Final regression for CP8 (2026-12-21, after all fixes, commit d802ce6):**
 
 | Kind | What ran | Result |
 |---|---|---|
 | Browser, whole set | `npx playwright test`: 33 tests (mocked API: cp7-review 6, planner-state 9, navigation 1; live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation 1; live OpenAI + Google: ai-plan 2) | **33 passed** |
 | Clean install | Fresh clone of the pushed repository → `npm ci` → typecheck → build → `npm test` (existing local databases; `db:setup`/`db:migrate` not re-run, to leave the existing roles untouched) | **Passed** (404 tests) |
-| CI | GitHub Actions on d9f90b1 | **Passed** |
+| CI | GitHub Actions on d802ce6 | **Passed** |
 | Log scan | 2,332 dev-server log lines covering all CP7-review runs | 0 coordinates, 0 request text, 0 keys, 0 emails, 0 saved labels |
 | Repository scan | Tracked files and full history: no `.env`, PDF, Word, private requirements drafts, test results or dumps; no key patterns or the owner's email | **Clean** (repository still private) |
 | Usage on 2026-12-21 (UTC) after all runs | Routes 13, Text Search 16, Autocomplete 12, Place Details 2, OpenAI 24 requests (USD 0.02 in the app) + evaluation runs (about USD 0.05, outside the app counters) | Far below the daily caps |
@@ -402,12 +402,12 @@ and graceful handling when no location is available. CP8-UAT-02 was **withdrawn*
 |---|---|---|
 | Automated, whole server suite | `npm test` (real PostgreSQL, fake/fixture providers). New: `destinationValidation` (UAT-04 seven cases: single unrelated, single unroutable, no results, several weak, several ambiguous, typo, strong unique; route not repeated; draft kept; UAT-01 place-only; detour note; missing destination), UAT-08 saved-plan retention in `accounts`, saved plans without Google content in `tripPlans`/`planning`, 429 wording and environment limits in `agentPlanning`, §4B saved places with memory OFF in unit `savedPlaces` | **433 passed** (27 files) |
 | Type check, formatting | `npm run typecheck` (server, client), Prettier | Clean |
-| CI (GitHub Actions) | Every CP8 push (7bcefd7, d920161, 5141aa2, 8847a90, 5e06a3e) | **Passed** |
+| CI (GitHub Actions) | Every CP8 push (94ccf1f, 0ad632c, 238f59c, 127c2e7, e71ec0c) and the release-preparation commits | **Passed** |
 | Browser, mocked API (no OpenAI/Google) | `planner-state` (UAT-05 superseded AI plan and explicit restore; UAT-07 mocked 429 keeps the request and offers the manual planner; UAT-06 formats), `navigation` (UAT-09: no "tim hor", "Done at Tim Hortons", "Skip Tim Hortons?"), `cp7-review`, `accounts` locators | **22/22 passed** |
 | AI evaluation, live OpenAI + fixture maps | Prompt `trip-planner@6`: `uat01_place_only`, `uat04_zorvex_unroutable`, `r01_*`, `r11`, `no_exact_match`, `r10`, `r03` ×2, `multi_stop`, `injection` | **20/20**; paraphrased examples `assessment_conflict` 3/3 and `r01_mall_gas` 3/3 after the "missing destination" rule (before: 1/2, then 2/3); about USD 0.05 in total |
 | Live Google (UAT-03 investigation) | 3 Text Search + 5 Routes calls from a synthetic start point (public places only) | See CP8-UAT-03 below |
 | Browser, whole set (after all CP8 changes) | `npx playwright test`: 36 tests. Mocked API: planner-state 12, cp7-review 6, navigation 1. Live Google: accounts 3, preferences 3, guest-manual-plan 2, search-bias 6, navigation live journey 1. Live OpenAI + Google: ai-plan 2 | **36 passed** |
-| Clean install | Fresh clone of 5141aa2 with **isolated** databases and roles (`harinav_ci_*`, random passwords, port 3101, no API keys): `npm install`, `db:setup` (migrations 001–008), typecheck, build, `npm test`, `node dist/server.js` + smoke (health, session, trips, manual plan → `503 maps_not_configured`) | **Passed** (428 tests at that commit); isolated databases, roles and clone removed afterwards; the owner's databases untouched |
+| Clean install | Fresh clone of 238f59c with **isolated** databases and roles (`harinav_ci_*`, random passwords, port 3101, no API keys): `npm install`, `db:setup` (migrations 001–008), typecheck, build, `npm test`, `node dist/server.js` + smoke (health, session, trips, manual plan → `503 maps_not_configured`) | **Passed** (428 tests at that commit); isolated databases, roles and clone removed afterwards; the owner's databases untouched |
 | Log scan | About 4,000 dev-server log lines of this cycle | 0 coordinates, 0 emails, 0 keys/tokens, 0 request text, 0 saved labels |
 | Not run | Real driving (DEC-08: never claimed). Owner's targeted manual regression checklist (kept privately by the owner) | **Pending**: not marked passed until the owner confirms |
 
@@ -446,6 +446,11 @@ the browser specs `guest-manual-plan`, `accounts`, `preferences`, `search-bias` 
   reroute, skip, end, cleanup, ownership), browser mocked and live journeys with DevTools-style
   location overrides. No custom GPS simulator, no background navigation, no voice guidance. **No
   real driving was done.**
+
+**Commit hashes after the history rewrite (2026-12-21).** Git history was rewritten once before
+publication to remove private working documents and confidential assessment wording. Hashes in
+this report are the rewritten ones. CI ran on the original commits, whose code is identical apart
+from paraphrased test-input sentences; the rewritten final commit passed CI again.
 
 ### Test data isolation
 

@@ -1,6 +1,6 @@
 /**
- * System prompt for the trip-planning agent, version 4 (v1: CP3 commit b81d4b6; v2: CP4 cf12e98;
- * v3: CP4 fixes cb3163f: "no exact match" wording, trip-duration limits; v4: CP6 saved fuel
+ * System prompt for the trip-planning agent, version 6 (v1: CP3 commit 46145ee; v2: CP4 1b23301;
+ * v3: CP4 fixes e4bb951: "no exact match" wording, trip-duration limits; v4: CP6 saved fuel
  * type in the context; never refuse over a deadline the backend checks; v5: CP7 review R01/R03/
  * R10/R11: name_matches_query, free-text stop searches, explicit fuel wording; v6: CP8 UAT-01/04:
  * a request that is only a place name is the destination; a similar-only name is not confirmed). The version string is
