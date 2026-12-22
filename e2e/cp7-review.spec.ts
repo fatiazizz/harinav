@@ -336,6 +336,71 @@ test('E01: “Plan this trip again” fills the planner from a finished trip, fr
   expect(seen.some((s) => s.path === '/api/trips/plan/manual')).toBe(false);
 });
 
+test('CP8-UAT-09: “Plan this trip again” shows the places’ real names, never the typed search text', async ({
+  page,
+}) => {
+  const done = trip({
+    status: 'completed',
+    savedPlan: false,
+    retainInHistory: true,
+    completedAt: '2026-12-21T16:00:00.000Z',
+  });
+  await mockApi(
+    page,
+    (req, path) => {
+      if (path === '/api/trips' && req.method() === 'GET') return { trips: [done] };
+      if (path === `/api/trips/${TRIP}`) return { trip: done };
+      if (path === `/api/trips/${TRIP}/replan`) {
+        // As the server sends it: the user's typed label is kept but marked 'typed', and the
+        // current Google name is fetched fresh (proven server-side in tripPlans.test.ts).
+        return {
+          draft: {
+            origin: { kind: 'current' },
+            destination: {
+              placeId: 'ChIJmock_dest',
+              label: 'signal h',
+              labelSource: 'typed',
+              displayName: 'Signal Hill National Historic Site',
+              secondaryText: 'St. John’s, NL',
+            },
+            stops: [
+              {
+                placeId: 'ChIJmock_stop',
+                label: 'tim hor',
+                labelSource: 'typed',
+                displayName: 'Tim Hortons',
+                secondaryText: 'Water Street',
+                category: 'coffee',
+                minutes: 10,
+              },
+            ],
+            avoidTolls: false,
+            avoidHighways: false,
+            name: null,
+          },
+        };
+      }
+      return undefined;
+    },
+    signedIn,
+  );
+  await page.goto('/');
+  await mainNav(page).getByRole('button', { name: 'My trips' }).click();
+  await page
+    .getByTestId('trips-history')
+    .getByRole('button', { name: 'Current location → Signal Hill', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Plan this trip again' }).click();
+  await expect(page.getByRole('combobox', { name: 'Stop 1' })).toHaveValue('Tim Hortons');
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveValue(
+    'Signal Hill National Historic Site',
+  );
+  // The typed fragments appear nowhere on the page (case-sensitive: "Tim Hortons" is fine).
+  const shown = await page.locator('body').innerText();
+  expect(shown).not.toContain('tim hor');
+  expect(shown).not.toContain('signal h');
+});
+
 test('E03: saved places are offered in place fields and listed for a signed-in user', async ({
   page,
 }) => {

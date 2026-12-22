@@ -573,6 +573,20 @@ covers it (UAT-07).
 | Type check, Prettier | Clean |
 | CI and public-file check | See the commit's GitHub Actions run |
 
+### 2026-12-22 — Final release verification (automated, newly run)
+
+Focused checks before release, with mocked providers only (no live API calls):
+
+| Check | How | Result |
+|---|---|---|
+| End-trip message visible after ending from a scrolled panel | `e2e/navigation.spec.ts` (mocked API, 1280×420), added on 2026-12-21 | **Passed** |
+| "Plan this trip again" shows the places' real names, not the typed text | New `e2e/cp7-review.spec.ts` test: the re-plan draft has typed labels "tim hor" / "signal h" and the names "Tim Hortons" / "Signal Hill National Historic Site". The fields show the names, and the typed text appears nowhere. The server side is proven by `tripPlans.test.ts` | **Passed**. The test fails if the name is missing (checked) |
+| An ETA on another calendar day shows its date | New `e2e/navigation.spec.ts` tests with the browser clock fixed at 23:40 NST: an ETA of 00:05 the next day shows "12:05 AM (Tue, Dec 22)"; an ETA of 23:50 the same evening shows "11:50 PM" | **Passed** |
+| Whole server suite, mocked browser specs, type check, Prettier, build | `npm test`, `planner-state` + `cp7-review` + mocked `navigation`, `npm run typecheck`, `npm run build` | **435 passed**; **23 passed**; clean |
+
+These close the two items not retested in the owner's final manual session above. They are
+automated results, not manual checks.
+
 ### Test data isolation
 
 - `npm test` uses the separate `harinav_test` database, which is emptied between tests.

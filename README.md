@@ -5,8 +5,8 @@ proposes tool calls; the backend validates and runs allowlisted tools against Go
 calculates distances, ETA and feasibility deterministically, and saves a trip only after the user
 confirms. Registered users can opt in to trip history and a small set of structured preferences.
 
-> **Project status:** CP8 preparation (all phases built; the CP7 review corrections and
-> enhancements are done). The repository stays private until the owner's final review.
+> **Project status:** complete. All checkpoints (CP1–CP8) and the owner's final acceptance testing
+> are done; see [docs/TEST_REPORT.md](docs/TEST_REPORT.md) and [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md).
 
 ## Features
 
@@ -160,6 +160,11 @@ The first `npm run e2e` needs a browser: `npx playwright install chromium`.
 Results and what each suite proves: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 CI runs formatting, type checks and tests on every push (`.github/workflows/ci.yml`).
+
+**Latest results (2026-12-22):** 435/435 server tests and 23/23 mocked browser tests passed, CI
+green. The owner's manual acceptance passed 10/10 scenarios, with browser positions simulated in
+Chrome DevTools and Google live. Earlier live and evaluation runs are reported per checkpoint in
+[docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 **What needs real credentials:** `npm test`, `npm run typecheck`, CI and the mocked browser specs
 (`planner-state`, `cp7-review`, the mocked `navigation` test) need no API keys. `npm run test:live`

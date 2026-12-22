@@ -248,3 +248,51 @@ test('mocked: the end-of-trip message is visible after ending from a scrolled pa
   );
   await expect(message).toBeInViewport({ ratio: 1 });
 });
+
+// CP8-UAT-06 / DEC-61: an ETA on another calendar day shows its date; today's shows the time only.
+test.describe('ETA dates (mocked API, St. John’s time)', () => {
+  test.use({ timezoneId: 'America/St_Johns', locale: 'en-US' });
+
+  for (const c of [
+    // 23:40 NST on Mon 21 Dec; ETA 00:05 NST on Tue 22 Dec (03:35 UTC).
+    { name: 'after midnight', eta: '2026-12-22T03:35:00.000Z', shown: '12:05 AM (Tue, Dec 22)' },
+    // Same evening: no date.
+    { name: 'the same day', eta: '2026-12-22T03:20:00.000Z', shown: '11:50 PM' },
+  ]) {
+    test(`navigation ETA ${c.name}: "${c.shown}"`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-12-22T03:10:00.000Z'));
+      const view = { ...baseView, eta: c.eta, lastUpdateAt: '2026-12-22T03:09:00.000Z' };
+      await page.route('https://maps.googleapis.com/**', (r) => r.abort());
+      await page.route('**/api/**', async (route: Route) => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        const json = (body: unknown) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(body),
+          });
+        if (path === '/api/trips' && req.method() === 'GET') {
+          return json({
+            trips: [
+              {
+                id: TRIP,
+                status: 'active',
+                retainInHistory: false,
+                originLabel: 'Current location',
+                destinationLabel: 'signal hill',
+                plannedStopMinutes: 10,
+                createdAt: '2026-12-22T03:00:00.000Z',
+              },
+            ],
+          });
+        }
+        if (path.startsWith(`/api/trips/${TRIP}/`)) return json({ navigation: view });
+        return route.continue();
+      });
+      await page.goto('/');
+      await expect(page.getByTestId('nav-resumed')).toBeVisible();
+      await expect(page.getByTestId('nav-eta')).toHaveText(c.shown);
+    });
+  }
+});
